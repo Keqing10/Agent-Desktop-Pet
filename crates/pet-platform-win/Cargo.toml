@@ -1,0 +1,10 @@
+[package]
+name = "pet-platform-win"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pet-platform.workspace = true
+pet-core.workspace = true
+windows.workspace = true

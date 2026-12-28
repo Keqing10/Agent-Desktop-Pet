@@ -1,0 +1,31 @@
+# agent-desktop-pet example configuration
+# Copy to config.toml next to agent-desktop-pet.exe (portable mode)
+# or %APPDATA%\agent-desktop-pet\config.toml
+
+hook_port = 17420
+pet_size = 160 # logical size at 96 DPI (auto-scales per monitor DPI)
+poll_interval_ms = 2000
+
+enable_orca = true
+enable_codex = true
+enable_dsh = true
+enable_hooks = true
+
+# Optional: override path to Orca CLI if auto-detection fails
+# orca_cli_override = "C:\\pathto\\Orca\\resources\\bin\\orca.exe"
+
+[roles.gpt]
+visible = true
+orca_bot_names = ["GPT"]
+
+[roles.gemini]
+visible = true
+orca_bot_names = ["Gemini"]
+
+[roles.deepseek]
+visible = true
+orca_bot_names = ["DeepSeek"]
+
+[roles.claude]
+visible = false
+orca_bot_names = ["Claude"]

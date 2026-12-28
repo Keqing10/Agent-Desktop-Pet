@@ -1,0 +1,16 @@
+[package]
+name = "pet-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "agent-desktop-pet"
+path = "src/main.rs"
+
+[dependencies]
+pet-platform.workspace = true
+pet-core.workspace = true
+pet-platform-win.workspace = true
+serde_json.workspace = true
+windows.workspace = true

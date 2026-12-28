@@ -40,7 +40,7 @@
 
 ### 直接下载使用
 
-前往 GitHub Releases 下载 `agent-desktop-pet-*-windows-x64.zip`，解压后直接双击 `agent-desktop-pet.exe` 启动（压缩包已包含 `assets/`、`config.example.toml` 及可选插件脚本，无需安装运行时）。
+前往 GitHub Releases 下载 `agent-desktop-pet-*-windows-x64.zip`，解压后直接双击 `agent-desktop-pet.exe` 启动（压缩包已包含 `assets/`、`config.default.toml` 及可选插件脚本，无需安装运行时）。
 
 ### 从源码构建
 
@@ -60,7 +60,7 @@ Start-Process .\target\release\agent-desktop-pet.exe
 
 - **打包与自动发布**：本地运行 `.\scripts\package-release.ps1` 会生成 `dist\agent-desktop-pet-<version>-windows-x64.zip` 与 `SHA256SUMS.txt`；推送 `v*` 标签（如 `git tag v0.1.0 && git push origin v0.1.0`）会自动触发 `.github/workflows/release.yml` 完成测试、打包并发布 GitHub Release。
 - **Antigravity 实时联动（仅使用原生 Antigravity 时需要）**：运行 `.\scripts\install-antigravity-plugin.ps1` 安装 Hook 插件（桥接脚本 `hook-push.mjs` 超时 150ms、失败静默放行）。
-- **自定义配置**：复制 `config.example.toml` 为 `config.toml`（放在 exe 同级目录启用便携模式，或放到 `%APPDATA%\agent-desktop-pet\`）。位置、大小、显隐与 Orca Bot 名称会自动保存。
+- **自定义配置（纯便携）**：首次启动会自动将同目录的 `config.default.toml` 复制为 `config.user.toml`（不写入 `%APPDATA%`）。升级时解压覆盖不会丢失个人配置，卸载直接删除整个文件夹即可。位置、大小、显隐与 Orca Bot 名称会自动保存到 `config.user.toml`。
 
 ## 许可、参考与素材来源
 

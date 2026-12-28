@@ -12,8 +12,8 @@ and `reading-2.webp` are renamed uniformly to `happy.webp` and `reading.webp`).
 | `deepseek` | DeepSeek 大肥鱼 | Original "溟月" by 上善无形, whale maid design by ZipZipPipe |
 | `claude`   | Claude 大小姐   | Community fan design                                         |
 
-`assets/tray-icon.webp` is a custom transparent system tray icon derived from
-the DeepSeek whale maid artwork (also under CC BY-NC-SA 4.0).
+`assets/tray-icon.webp` and `assets/app-icon.ico` are custom transparent icons
+derived from the DeepSeek whale maid artwork (also under CC BY-NC-SA 4.0).
 
 ## License
 

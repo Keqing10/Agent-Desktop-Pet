@@ -2,5 +2,6 @@
 /dist/
 *.log
 config.toml
+config.user.toml
 .DS_Store
 Thumbs.db

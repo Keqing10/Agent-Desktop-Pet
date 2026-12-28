@@ -40,7 +40,7 @@ try {
 
     Copy-Item -Force $exeSrc (Join-Path $stage 'agent-desktop-pet.exe')
     Copy-Item -Recurse -Force (Join-Path $root 'assets') (Join-Path $stage 'assets')
-    Copy-Item -Force (Join-Path $root 'config.example.toml') (Join-Path $stage 'config.example.toml')
+    Copy-Item -Force (Join-Path $root 'config.default.toml') (Join-Path $stage 'config.default.toml')
     Copy-Item -Recurse -Force (Join-Path $root 'integrations') (Join-Path $stage 'integrations')
     Copy-Item -Force (Join-Path $root 'scripts\install-antigravity-plugin.ps1') (Join-Path $stage 'scripts\install-antigravity-plugin.ps1')
     Copy-Item -Force (Join-Path $root 'README.md') (Join-Path $stage 'README.md')
@@ -50,10 +50,11 @@ try {
     # Fail fast if any required asset or config file is missing.
     $requiredFiles = @(
         'agent-desktop-pet.exe',
-        'config.example.toml',
+        'config.default.toml',
         'assets\ARTWORK.md',
         'assets\LICENSE.md',
         'assets\tray-icon.webp',
+        'assets\app-icon.ico',
         'integrations\antigravity-plugin\plugin.json',
         'integrations\antigravity-plugin\hooks.json',
         'integrations\antigravity-plugin\hook-push.mjs',

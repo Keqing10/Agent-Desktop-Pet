@@ -40,7 +40,7 @@ When multiple sources run concurrently: `Failed > Waiting > Working > Unread Don
 
 ### Prebuilt Release
 
-Download `agent-desktop-pet-*-windows-x64.zip` from GitHub Releases, extract it, and double-click `agent-desktop-pet.exe` (includes `assets/`, `config.example.toml`, and optional hook scripts; no runtime installer required).
+Download `agent-desktop-pet-*-windows-x64.zip` from GitHub Releases, extract it, and double-click `agent-desktop-pet.exe` (includes `assets/`, `config.default.toml`, and optional hook scripts; no runtime installer required).
 
 ### Build from Source
 
@@ -60,7 +60,7 @@ Start-Process .\target\release\agent-desktop-pet.exe
 
 - **Packaging & Release**: Run `.\scripts\package-release.ps1` locally to generate `dist\agent-desktop-pet-<version>-windows-x64.zip` and `SHA256SUMS.txt`. Push a `v*` tag (e.g. `git tag v0.1.0 && git push origin v0.1.0`) to trigger `.github/workflows/release.yml` and publish a GitHub Release automatically.
 - **Antigravity live sync (only needed for native Antigravity)**: Run `.\scripts\install-antigravity-plugin.ps1` (`hook-push.mjs` uses a 150ms timeout and fails open).
-- **Config**: Copy `config.example.toml` to `config.toml` beside the `.exe` (portable mode) or under `%APPDATA%\agent-desktop-pet\`. Positions, size, visibility, and Orca bot names are saved automatically.
+- **Config (pure portable)**: On first launch, `config.default.toml` is automatically copied to `config.user.toml` next to `agent-desktop-pet.exe` (never touches `%APPDATA%`). Upgrading won't overwrite your settings, and deleting the folder uninstalls cleanly. Positions, size, visibility, and Orca bot names are saved automatically to `config.user.toml`.
 
 ## License, References & Artwork Sources
 

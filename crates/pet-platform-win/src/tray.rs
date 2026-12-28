@@ -24,6 +24,7 @@ pub const IDM_REFRESH: usize = 2101;
 pub const IDM_OPEN_CONFIG: usize = 2102;
 pub const IDM_AUTOSTART: usize = 2103;
 pub const IDM_QUIT: usize = 2104;
+pub const IDM_TOGGLE_ALL: usize = 2105;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayStatus {
@@ -165,6 +166,7 @@ impl TrayIcon {
 /// Returns the selected menu command ID (if any).
 pub fn show_tray_popup_menu(
     hwnd: HWND,
+    any_visible: bool,
     roles: &[(String, bool)],
     autostart_enabled: bool,
 ) -> Option<usize> {
@@ -172,6 +174,19 @@ pub fn show_tray_popup_menu(
         let Ok(menu) = CreatePopupMenu() else {
             return None;
         };
+        let toggle_label = to_wide(if any_visible {
+            "隐藏所有宠物"
+        } else {
+            "显示所有宠物"
+        });
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            IDM_TOGGLE_ALL,
+            PCWSTR(toggle_label.as_ptr()),
+        );
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+
         for (idx, (label, checked)) in roles.iter().enumerate() {
             let flags = MF_STRING | if *checked { MF_CHECKED } else { MF_UNCHECKED };
             let text = to_wide(&format!("显示 {label}"));

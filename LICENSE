@@ -8,9 +8,9 @@ This repository contains two separately licensed parts:
    Inspired by and rewritten in Rust + Win32 from the macOS project:
    https://github.com/Rocky-Coding/orca-desktop-pet
 
-2. Character Artwork & Tray Icon (`assets/characters/`, `assets/tray-icon.webp`):
+2. Character Artwork & Icons (`assets/characters/`, `assets/tray-icon.webp`, `assets/app-icon.ico`):
    NOT covered by the MIT License.
-   All 48 character sprites and the derived tray icon are based on CrossPet:
+   All 48 character sprites and derived icons are based on CrossPet:
    https://github.com/lokicorvus/crosspet
    Licensed separately under CC BY-NC-SA 4.0 (non-commercial use only,
    attribution required, ShareAlike):

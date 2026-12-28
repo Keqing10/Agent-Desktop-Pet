@@ -165,3 +165,33 @@ pub fn run_hidden_command(
     }
     Ok(out)
 }
+
+pub fn foreground_app_kind() -> Option<AppKind> {
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.is_invalid() {
+        return None;
+    }
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+    }
+    if pid == 0 {
+        return None;
+    }
+    let img = query_process_image(pid)?;
+    let fname = img
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())?;
+    for kind in [
+        AppKind::Antigravity,
+        AppKind::Codex,
+        AppKind::Dsh,
+        AppKind::Orca,
+        AppKind::ClaudeCode,
+    ] {
+        if target_exe_names(kind).iter().any(|&n| n == fname) {
+            return Some(kind);
+        }
+    }
+    None
+}

@@ -1,9 +1,9 @@
-# agent-desktop-pet example configuration
-# Copy to config.toml next to agent-desktop-pet.exe (portable mode)
-# or %APPDATA%\agent-desktop-pet\config.toml
+# agent-desktop-pet default configuration (pure portable mode)
+# On first launch this file is copied to config.user.toml in the same folder.
+# Edit config.user.toml to customize settings; delete the folder to uninstall.
 
 hook_port = 17420
-pet_size = 160 # logical size at 96 DPI (auto-scales per monitor DPI)
+pet_size = 160          # logical size at 96 DPI (auto-scales per monitor DPI)
 poll_interval_ms = 2000
 
 enable_orca = true
@@ -27,5 +27,5 @@ visible = true
 orca_bot_names = ["DeepSeek"]
 
 [roles.claude]
-visible = false
+visible = true
 orca_bot_names = ["Claude"]

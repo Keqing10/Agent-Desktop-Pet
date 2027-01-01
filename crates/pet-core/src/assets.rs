@@ -1,8 +1,14 @@
 use crate::model::{Pose, RoleId};
 use image::imageops::FilterType;
 use image::RgbaImage;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+
+/// Hard cap on decoded bitmaps cached in RAM per visible pet.
+/// With `Pose::Idle` pinned, worst-case RAM stays ~1.5-2 MB per pet even with 229 WebP files.
+pub const MAX_CACHED_POSES: usize = 8;
 
 /// Premultiplied BGRA bitmap ready for zero-copy Win32 `UpdateLayeredWindow` blitting.
 #[derive(Debug, Clone)]
@@ -45,7 +51,7 @@ impl RgbaImageData {
         let dst_h = ((src_h as f32 * scale).round() as u32)
             .max(1)
             .min(canvas_size);
-        let resized = image::imageops::resize(img, dst_w, dst_h, FilterType::Lanczos3);
+        let resized = image::imageops::resize(img, dst_w, dst_h, FilterType::CatmullRom);
 
         let offset_x = (canvas_size - dst_w) / 2;
         // Center icons vertically; align bottom edge for standing character sprites.
@@ -102,15 +108,36 @@ impl RgbaImageData {
     }
 }
 
-/// Built-in 12-pose character sprite pack supporting lazy on-demand loading
-/// (each pose is decoded at most once while visible, and freed when hidden).
+/// Multi-pose character sprite pack supporting lazy on-demand loading,
+/// bounded LRU eviction (`MAX_CACHED_POSES`), and negative-cache fallbacks
+/// for optional role-specific poses.
 #[derive(Debug, Clone)]
 pub struct SpritePack {
     pub name: String,
     assets_dir: PathBuf,
     role: RoleId,
     size: u32,
-    pub poses: HashMap<Pose, RgbaImageData>,
+    poses: HashMap<Pose, (RgbaImageData, u64)>,
+    access_clock: u64,
+    missing: HashSet<Pose>,
+}
+
+fn sprite_path(assets_dir: &Path, role: RoleId, pose: Pose) -> PathBuf {
+    assets_dir
+        .join("characters")
+        .join(role.key())
+        .join(format!("{}.webp", pose.filename()))
+}
+
+fn is_valid_webp_header(path: &Path) -> bool {
+    let Ok(mut f) = File::open(path) else {
+        return false;
+    };
+    let mut header = [0u8; 12];
+    if f.read_exact(&mut header).is_err() {
+        return false;
+    }
+    &header[0..4] == b"RIFF" && &header[8..12] == b"WEBP"
 }
 
 fn load_single_pose(
@@ -119,10 +146,7 @@ fn load_single_pose(
     pose: Pose,
     size: u32,
 ) -> Result<RgbaImageData, String> {
-    let path = assets_dir
-        .join("characters")
-        .join(role.key())
-        .join(format!("{}.webp", pose.filename()));
+    let path = sprite_path(assets_dir, role, pose);
     let img = image::open(&path)
         .map_err(|e| format!("failed to load sprite {}: {e}", path.display()))?
         .to_rgba8();
@@ -138,27 +162,89 @@ impl SpritePack {
             role,
             size,
             poses: HashMap::new(),
+            access_clock: 0,
+            missing: HashSet::new(),
         }
     }
 
     pub fn frame(&self, pose: Pose) -> Option<&RgbaImageData> {
-        self.poses.get(&pose).or_else(|| self.poses.get(&Pose::Idle))
+        self.poses
+            .get(&pose)
+            .or_else(|| self.poses.get(&Pose::Idle))
+            .map(|(img, _)| img)
     }
 
-    /// Returns the cached bitmap for `pose`, decoding it once from disk if needed.
+    fn resolve_available(&self, mut pose: Pose) -> Pose {
+        for _ in 0..4 {
+            if !self.missing.contains(&pose) {
+                return pose;
+            }
+            let next = pose.fallback();
+            if next == pose {
+                break;
+            }
+            pose = next;
+        }
+        Pose::Idle
+    }
+
+    fn evict_if_full(&mut self) {
+        while self.poses.len() >= MAX_CACHED_POSES {
+            let victim = self
+                .poses
+                .iter()
+                .filter(|(p, _)| **p != Pose::Idle)
+                .min_by_key(|(_, (_, tick))| *tick)
+                .map(|(p, _)| *p)
+                .or_else(|| {
+                    self.poses
+                        .iter()
+                        .min_by_key(|(_, (_, tick))| *tick)
+                        .map(|(p, _)| *p)
+                });
+            if let Some(v) = victim {
+                self.poses.remove(&v);
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Returns the cached bitmap for `pose`, decoding it lazily with bounded LRU eviction.
+    /// Missing optional poses are cached in `self.missing` and seamlessly fall back.
     pub fn frame_or_load(&mut self, pose: Pose) -> Option<&RgbaImageData> {
-        if !self.poses.contains_key(&pose) {
-            if let Ok(frame) = load_single_pose(&self.assets_dir, self.role, pose, self.size) {
-                self.poses.insert(pose, frame);
-            } else if pose != Pose::Idle && !self.poses.contains_key(&Pose::Idle) {
-                if let Ok(idle) =
-                    load_single_pose(&self.assets_dir, self.role, Pose::Idle, self.size)
-                {
-                    self.poses.insert(Pose::Idle, idle);
+        let mut target = self.resolve_available(pose);
+        let mut resolved: Option<Pose> = None;
+        for _ in 0..4 {
+            if let Some((_, last_tick)) = self.poses.get_mut(&target) {
+                self.access_clock = self.access_clock.wrapping_add(1);
+                *last_tick = self.access_clock;
+                resolved = Some(target);
+                break;
+            }
+            match load_single_pose(&self.assets_dir, self.role, target, self.size) {
+                Ok(frame) => {
+                    self.evict_if_full();
+                    self.access_clock = self.access_clock.wrapping_add(1);
+                    let tick = self.access_clock;
+                    self.poses.insert(target, (frame, tick));
+                    resolved = Some(target);
+                    break;
+                }
+                Err(_) => {
+                    self.missing.insert(target);
+                    let next = target.fallback();
+                    if next == target {
+                        break;
+                    }
+                    target = self.resolve_available(next);
                 }
             }
         }
-        self.poses.get(&pose).or_else(|| self.poses.get(&Pose::Idle))
+        resolved
+            .and_then(|p| self.poses.get(&p))
+            .or_else(|| self.poses.get(&Pose::Idle))
+            .map(|(img, _)| img)
     }
 
     pub fn clear(&mut self) {
@@ -174,23 +260,62 @@ impl SpritePack {
         self.poses.len()
     }
 
-    /// Loads only the specified poses (used by debounced background resize reload).
+    /// Loads only the specified poses (capped to `MAX_CACHED_POSES`, keeping `Pose::Idle`).
     pub fn load_selected(assets_dir: &Path, role: RoleId, size: u32, poses: &[Pose]) -> Self {
         let mut pack = Self::new_lazy(assets_dir.to_path_buf(), role, size);
-        for &pose in poses {
+        let mut ordered: Vec<Pose> = Vec::with_capacity(MAX_CACHED_POSES);
+        if poses.contains(&Pose::Idle) {
+            ordered.push(Pose::Idle);
+        }
+        for &p in poses {
+            if p != Pose::Idle && !ordered.contains(&p) {
+                ordered.push(p);
+            }
+            if ordered.len() >= MAX_CACHED_POSES {
+                break;
+            }
+        }
+        for pose in ordered {
             if let Ok(frame) = load_single_pose(assets_dir, role, pose, size) {
-                pack.poses.insert(pose, frame);
+                pack.access_clock = pack.access_clock.wrapping_add(1);
+                pack.poses.insert(pose, (frame, pack.access_clock));
+            } else {
+                pack.missing.insert(pose);
             }
         }
         pack
     }
 
-    /// Eagerly loads all 12 poses (used by `--smoke-test` and unit tests).
+    /// Verifies that all 55 common poses exist with valid WebP headers and counts
+    /// any present optional poses, without decoding bitmaps into RAM.
+    pub fn verify_assets_on_disk(assets_dir: &Path, role: RoleId) -> Result<usize, String> {
+        let mut count = 0usize;
+        for &pose in &Pose::ALL_COMMON {
+            let p = sprite_path(assets_dir, role, pose);
+            if !is_valid_webp_header(&p) {
+                return Err(format!("missing or invalid sprite: {}", p.display()));
+            }
+            count += 1;
+        }
+        for &pose in &Pose::OPTIONAL {
+            let p = sprite_path(assets_dir, role, pose);
+            if p.exists() {
+                if !is_valid_webp_header(&p) {
+                    return Err(format!("corrupt optional sprite: {}", p.display()));
+                }
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    /// Eagerly loads the core 12 poses (used by unit tests).
     pub fn load_builtin(assets_dir: &Path, role: RoleId, size: u32) -> Result<Self, String> {
         let mut pack = Self::new_lazy(assets_dir.to_path_buf(), role, size);
-        for pose in Pose::ALL {
+        for pose in Pose::CORE {
             let frame = load_single_pose(assets_dir, role, pose, size)?;
-            pack.poses.insert(pose, frame);
+            pack.access_clock = pack.access_clock.wrapping_add(1);
+            pack.poses.insert(pose, (frame, pack.access_clock));
         }
         Ok(pack)
     }
@@ -201,7 +326,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn load_all_48_builtin_sprites() {
+    fn verify_all_229_assets_on_disk() {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let assets_dir = manifest_dir.join("..").join("..").join("assets");
+        let mut total = 0;
+        for role in RoleId::ALL {
+            let count = SpritePack::verify_assets_on_disk(&assets_dir, role)
+                .expect("verify role assets on disk");
+            assert!(count >= Pose::ALL_COMMON.len());
+            total += count;
+        }
+        assert_eq!(total, 229);
+    }
+
+    #[test]
+    fn load_core_48_builtin_sprites() {
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let assets_dir = manifest_dir.join("..").join("..").join("assets");
         let mut total = 0;
@@ -214,20 +353,44 @@ mod tests {
     }
 
     #[test]
-    fn lazy_pack_loads_on_demand_and_clears() {
+    fn lazy_pack_enforces_lru_cap_and_pins_idle() {
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let assets_dir = manifest_dir.join("..").join("..").join("assets");
         let mut pack = SpritePack::new_lazy(assets_dir, RoleId::Gemini, 64);
         assert_eq!(pack.total_frames(), 0);
-        assert!(pack.frame_or_load(Pose::Idle).is_some());
-        assert_eq!(pack.total_frames(), 1);
-        assert!(pack.frame_or_load(Pose::Happy).is_some());
-        assert_eq!(pack.total_frames(), 2);
-        // Repeated fetch stays cached without growing.
-        assert!(pack.frame_or_load(Pose::Idle).is_some());
-        assert_eq!(pack.total_frames(), 2);
+        for pose in [
+            Pose::Idle,
+            Pose::Happy,
+            Pose::Pat,
+            Pose::Dizzy,
+            Pose::Annoyed,
+            Pose::Puffed,
+            Pose::Redhot,
+            Pose::Sulk,
+            Pose::Stretch,
+            Pose::Yawn,
+        ] {
+            assert!(pack.frame_or_load(pose).is_some());
+            assert!(pack.total_frames() <= MAX_CACHED_POSES);
+        }
+        assert_eq!(pack.total_frames(), MAX_CACHED_POSES);
+        assert!(
+            pack.poses.contains_key(&Pose::Idle),
+            "Pose::Idle must stay pinned in LRU cache"
+        );
         pack.clear();
         assert_eq!(pack.total_frames(), 0);
+    }
+
+    #[test]
+    fn missing_optional_pose_falls_back_and_caches_missing() {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let assets_dir = manifest_dir.join("..").join("..").join("assets");
+        // Claude intentionally has no drawing.webp; falls back to writing.webp.
+        let mut pack = SpritePack::new_lazy(assets_dir, RoleId::Claude, 64);
+        assert!(pack.frame_or_load(Pose::Drawing).is_some());
+        assert!(pack.missing.contains(&Pose::Drawing));
+        assert!(pack.poses.contains_key(&Pose::Writing));
     }
 
     #[test]

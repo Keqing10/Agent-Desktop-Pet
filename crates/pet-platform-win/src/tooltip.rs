@@ -11,7 +11,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetWindowPos, ShowWindow,
-    UpdateLayeredWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
+    UpdateLayeredWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
     ULW_ALPHA, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP,
 };
@@ -90,7 +90,7 @@ impl TooltipWindow {
         let unchanged = self.last_text == text && self.last_dpi == dpi && self.last_w > 0;
         if self.visible && unchanged {
             let dst_x = anchor_center_x - self.last_w / 2;
-            let dst_y = (anchor_top_y - self.last_h - gap).max(4);
+            let dst_y = compute_bubble_y(anchor_top_y, self.last_h, gap);
             if dst_x == self.last_x && dst_y == self.last_y {
                 return;
             }
@@ -112,8 +112,9 @@ impl TooltipWindow {
 
         if unchanged && !self.visible {
             let dst_x = anchor_center_x - self.last_w / 2;
-            let dst_y = (anchor_top_y - self.last_h - gap).max(4);
+            let dst_y = compute_bubble_y(anchor_top_y, self.last_h, gap);
             unsafe {
+                // Show and raise to topmost in a single call so newly shown bubbles stay above pets.
                 let _ = SetWindowPos(
                     self.hwnd,
                     HWND_TOPMOST,
@@ -121,9 +122,8 @@ impl TooltipWindow {
                     dst_y,
                     0,
                     0,
-                    SWP_NOSIZE | SWP_NOACTIVATE,
+                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
-                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             }
             self.last_x = dst_x;
             self.last_y = dst_y;
@@ -245,7 +245,7 @@ impl TooltipWindow {
             }
 
             let dst_x = anchor_center_x - w / 2;
-            let dst_y = (anchor_top_y - h - gap).max(4);
+            let dst_y = compute_bubble_y(anchor_top_y, h, gap);
             let dst_pt = POINT { x: dst_x, y: dst_y };
             let src_pt = POINT { x: 0, y: 0 };
             let size = SIZE { cx: w, cy: h };
@@ -267,11 +267,16 @@ impl TooltipWindow {
                 Some(&blend),
                 ULW_ALPHA,
             );
-            let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, dst_x, dst_y, w, h, SWP_NOACTIVATE);
-            if !self.visible {
-                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                self.visible = true;
-            }
+            let _ = SetWindowPos(
+                self.hwnd,
+                HWND_TOPMOST,
+                dst_x,
+                dst_y,
+                w,
+                h,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+            self.visible = true;
 
             SelectObject(mem_dc, old_bmp);
             let _ = DeleteObject(bmp);
@@ -304,6 +309,15 @@ impl Drop for TooltipWindow {
                 let _ = DestroyWindow(self.hwnd);
             }
         }
+    }
+}
+
+fn compute_bubble_y(anchor_top_y: i32, h: i32, gap: i32) -> i32 {
+    let raw = anchor_top_y - h - gap;
+    if anchor_top_y >= 0 {
+        raw.max(4)
+    } else {
+        raw
     }
 }
 

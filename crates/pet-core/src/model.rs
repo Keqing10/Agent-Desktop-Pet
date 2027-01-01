@@ -75,11 +75,16 @@ impl RoleId {
             RoleId::Claude => AppKind::Antigravity,
         }
     }
+
+    pub fn has_idle_blink(self) -> bool {
+        !matches!(self, RoleId::Gemini)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Pose {
+    // Core 12
     Idle,
     Listening,
     Thinking,
@@ -92,10 +97,65 @@ pub enum Pose {
     Happy,
     Proud,
     Oops,
+    // Extended working / busy / compact / drawing
+    BusyLeft,
+    BusyRight,
+    SwampedLeft,
+    SwampedRight,
+    Compact,
+    Drawing,
+    DeepThink,
+    ThinkingAlt,
+    // Click / poke mood chain
+    Pat,
+    Dizzy,
+    Surprised,
+    Annoyed,
+    Puffed,
+    Redhot,
+    Sulk,
+    Coaxed,
+    Forgiven,
+    // Idle life
+    Idle2,
+    Idle3,
+    IdleBlink,
+    Float,
+    Stretch,
+    Yawn,
+    Hum,
+    Drink,
+    Tired,
+    Sleeping,
+    // Edge peeking
+    EdgeLeft,
+    EdgeLeftPeek,
+    EdgeRight,
+    EdgeRightPeek,
+    // Time-of-day greetings
+    GreetDawn,
+    GreetMorning,
+    GreetNoon,
+    GreetAfternoon,
+    GreetEvening,
+    GreetNight,
+    // Festivals
+    FestNewYear,
+    FestSpring,
+    FestLantern,
+    FestDragonBoat,
+    FestMidAutumn,
+    FestNational,
+    FestHalloween,
+    FestChristmas,
+    // Specials
+    Bye,
+    RollCall,
+    Update,
 }
 
 impl Pose {
-    pub const ALL: [Pose; 12] = [
+    pub const CORE: [Pose; 12] = [
         Pose::Idle,
         Pose::Listening,
         Pose::Thinking,
@@ -108,6 +168,136 @@ impl Pose {
         Pose::Happy,
         Pose::Proud,
         Pose::Oops,
+    ];
+
+    /// All 55 poses guaranteed present on disk for every character role.
+    pub const ALL_COMMON: [Pose; 55] = [
+        Pose::Idle,
+        Pose::Listening,
+        Pose::Thinking,
+        Pose::Reading,
+        Pose::Writing,
+        Pose::Searching,
+        Pose::Running,
+        Pose::Delegating,
+        Pose::Asking,
+        Pose::Happy,
+        Pose::Proud,
+        Pose::Oops,
+        Pose::BusyLeft,
+        Pose::BusyRight,
+        Pose::SwampedLeft,
+        Pose::SwampedRight,
+        Pose::Compact,
+        Pose::Pat,
+        Pose::Dizzy,
+        Pose::Surprised,
+        Pose::Annoyed,
+        Pose::Puffed,
+        Pose::Redhot,
+        Pose::Sulk,
+        Pose::Coaxed,
+        Pose::Forgiven,
+        Pose::Idle2,
+        Pose::Idle3,
+        Pose::Stretch,
+        Pose::Yawn,
+        Pose::Hum,
+        Pose::Drink,
+        Pose::Tired,
+        Pose::Sleeping,
+        Pose::EdgeLeft,
+        Pose::EdgeLeftPeek,
+        Pose::EdgeRight,
+        Pose::EdgeRightPeek,
+        Pose::GreetDawn,
+        Pose::GreetMorning,
+        Pose::GreetNoon,
+        Pose::GreetAfternoon,
+        Pose::GreetEvening,
+        Pose::GreetNight,
+        Pose::FestNewYear,
+        Pose::FestSpring,
+        Pose::FestLantern,
+        Pose::FestDragonBoat,
+        Pose::FestMidAutumn,
+        Pose::FestNational,
+        Pose::FestHalloween,
+        Pose::FestChristmas,
+        Pose::Bye,
+        Pose::RollCall,
+        Pose::Update,
+    ];
+
+    pub const OPTIONAL: [Pose; 5] = [
+        Pose::Drawing,
+        Pose::IdleBlink,
+        Pose::DeepThink,
+        Pose::ThinkingAlt,
+        Pose::Float,
+    ];
+
+    pub const ALL: [Pose; 60] = [
+        Pose::Idle,
+        Pose::Listening,
+        Pose::Thinking,
+        Pose::Reading,
+        Pose::Writing,
+        Pose::Searching,
+        Pose::Running,
+        Pose::Delegating,
+        Pose::Asking,
+        Pose::Happy,
+        Pose::Proud,
+        Pose::Oops,
+        Pose::BusyLeft,
+        Pose::BusyRight,
+        Pose::SwampedLeft,
+        Pose::SwampedRight,
+        Pose::Compact,
+        Pose::Drawing,
+        Pose::DeepThink,
+        Pose::ThinkingAlt,
+        Pose::Pat,
+        Pose::Dizzy,
+        Pose::Surprised,
+        Pose::Annoyed,
+        Pose::Puffed,
+        Pose::Redhot,
+        Pose::Sulk,
+        Pose::Coaxed,
+        Pose::Forgiven,
+        Pose::Idle2,
+        Pose::Idle3,
+        Pose::IdleBlink,
+        Pose::Float,
+        Pose::Stretch,
+        Pose::Yawn,
+        Pose::Hum,
+        Pose::Drink,
+        Pose::Tired,
+        Pose::Sleeping,
+        Pose::EdgeLeft,
+        Pose::EdgeLeftPeek,
+        Pose::EdgeRight,
+        Pose::EdgeRightPeek,
+        Pose::GreetDawn,
+        Pose::GreetMorning,
+        Pose::GreetNoon,
+        Pose::GreetAfternoon,
+        Pose::GreetEvening,
+        Pose::GreetNight,
+        Pose::FestNewYear,
+        Pose::FestSpring,
+        Pose::FestLantern,
+        Pose::FestDragonBoat,
+        Pose::FestMidAutumn,
+        Pose::FestNational,
+        Pose::FestHalloween,
+        Pose::FestChristmas,
+        Pose::Bye,
+        Pose::RollCall,
+        Pose::Update,
     ];
 
     pub fn filename(self) -> &'static str {
@@ -124,6 +314,149 @@ impl Pose {
             Pose::Happy => "happy",
             Pose::Proud => "proud",
             Pose::Oops => "oops",
+            Pose::BusyLeft => "busy_left",
+            Pose::BusyRight => "busy_right",
+            Pose::SwampedLeft => "swamped_left",
+            Pose::SwampedRight => "swamped_right",
+            Pose::Compact => "compact",
+            Pose::Drawing => "drawing",
+            Pose::DeepThink => "deepthink",
+            Pose::ThinkingAlt => "thinking-2",
+            Pose::Pat => "pat",
+            Pose::Dizzy => "dizzy",
+            Pose::Surprised => "surprised",
+            Pose::Annoyed => "annoyed",
+            Pose::Puffed => "puffed",
+            Pose::Redhot => "redhot",
+            Pose::Sulk => "sulk",
+            Pose::Coaxed => "coaxed",
+            Pose::Forgiven => "forgiven",
+            Pose::Idle2 => "idle-2",
+            Pose::Idle3 => "idle-3",
+            Pose::IdleBlink => "idle-blink",
+            Pose::Float => "float",
+            Pose::Stretch => "stretch",
+            Pose::Yawn => "yawn",
+            Pose::Hum => "hum",
+            Pose::Drink => "drink",
+            Pose::Tired => "tired",
+            Pose::Sleeping => "sleeping",
+            Pose::EdgeLeft => "edge_left",
+            Pose::EdgeLeftPeek => "edge_left_peek",
+            Pose::EdgeRight => "edge_right",
+            Pose::EdgeRightPeek => "edge_right_peek",
+            Pose::GreetDawn => "greet_dawn",
+            Pose::GreetMorning => "greet_morning",
+            Pose::GreetNoon => "greet_noon",
+            Pose::GreetAfternoon => "greet_afternoon",
+            Pose::GreetEvening => "greet_evening",
+            Pose::GreetNight => "greet_night",
+            Pose::FestNewYear => "fest_newyear",
+            Pose::FestSpring => "fest_spring",
+            Pose::FestLantern => "fest_lantern",
+            Pose::FestDragonBoat => "fest_dragonboat",
+            Pose::FestMidAutumn => "fest_midautumn",
+            Pose::FestNational => "fest_national",
+            Pose::FestHalloween => "fest_halloween",
+            Pose::FestChristmas => "fest_christmas",
+            Pose::Bye => "bye",
+            Pose::RollCall => "roll_call",
+            Pose::Update => "update",
+        }
+    }
+
+    pub fn fallback(self) -> Pose {
+        match self {
+            Pose::Drawing => Pose::Writing,
+            Pose::DeepThink
+            | Pose::ThinkingAlt
+            | Pose::BusyLeft
+            | Pose::BusyRight
+            | Pose::SwampedLeft
+            | Pose::SwampedRight
+            | Pose::Compact => Pose::Thinking,
+            Pose::IdleBlink
+            | Pose::Idle2
+            | Pose::Idle3
+            | Pose::Float
+            | Pose::Stretch
+            | Pose::Yawn
+            | Pose::Hum
+            | Pose::Drink
+            | Pose::Tired
+            | Pose::Sleeping
+            | Pose::EdgeLeft
+            | Pose::EdgeLeftPeek
+            | Pose::EdgeRight
+            | Pose::EdgeRightPeek => Pose::Idle,
+            Pose::Dizzy | Pose::Annoyed | Pose::Puffed | Pose::Redhot | Pose::Sulk => Pose::Oops,
+            Pose::Pat
+            | Pose::Coaxed
+            | Pose::Forgiven
+            | Pose::GreetDawn
+            | Pose::GreetMorning
+            | Pose::GreetNoon
+            | Pose::GreetAfternoon
+            | Pose::GreetEvening
+            | Pose::GreetNight
+            | Pose::FestNewYear
+            | Pose::FestSpring
+            | Pose::FestLantern
+            | Pose::FestDragonBoat
+            | Pose::FestMidAutumn
+            | Pose::FestNational
+            | Pose::FestHalloween
+            | Pose::FestChristmas
+            | Pose::RollCall
+            | Pose::Bye
+            | Pose::Update => Pose::Happy,
+            Pose::Surprised => Pose::Asking,
+            _ => Pose::Idle,
+        }
+    }
+
+    pub fn is_working(self) -> bool {
+        matches!(
+            self,
+            Pose::Thinking
+                | Pose::ThinkingAlt
+                | Pose::DeepThink
+                | Pose::Reading
+                | Pose::Writing
+                | Pose::Searching
+                | Pose::Running
+                | Pose::Delegating
+                | Pose::Drawing
+                | Pose::Compact
+                | Pose::BusyLeft
+                | Pose::BusyRight
+                | Pose::SwampedLeft
+                | Pose::SwampedRight
+        )
+    }
+
+    pub fn is_edge_pose(self) -> bool {
+        matches!(
+            self,
+            Pose::EdgeLeft | Pose::EdgeLeftPeek | Pose::EdgeRight | Pose::EdgeRightPeek
+        )
+    }
+
+    pub fn spinner_color(self) -> Option<(u8, u8, u8)> {
+        match self {
+            Pose::Thinking
+            | Pose::ThinkingAlt
+            | Pose::DeepThink
+            | Pose::BusyLeft
+            | Pose::BusyRight => Some((0x38, 0xBD, 0xF8)), // sky blue
+            Pose::Reading => Some((0xF5, 0x9E, 0x0B)),        // amber gold
+            Pose::Writing => Some((0xA8, 0x55, 0xF7)),        // violet
+            Pose::Searching => Some((0x06, 0xB6, 0xD4)),      // cyan
+            Pose::Delegating => Some((0x81, 0x8C, 0xF8)),     // indigo
+            Pose::Running => Some((0x10, 0xB9, 0x81)),        // emerald
+            Pose::Drawing => Some((0xF4, 0x72, 0xB6)),        // pink
+            Pose::Compact | Pose::SwampedLeft | Pose::SwampedRight => Some((0xFB, 0x92, 0x3C)), // warm orange
+            _ => None,
         }
     }
 
@@ -131,16 +464,57 @@ impl Pose {
         match self {
             Pose::Idle => "待机中",
             Pose::Listening => "倾听中",
-            Pose::Thinking => "思考中",
+            Pose::Thinking | Pose::ThinkingAlt => "思考中",
+            Pose::DeepThink => "深度思考中",
             Pose::Reading => "阅读中",
             Pose::Writing => "书写中",
             Pose::Searching => "查找中",
-            Pose::Running => "奔跑中",
+            Pose::Running => "执行中",
             Pose::Delegating => "分派任务中",
             Pose::Asking => "等你确认",
             Pose::Happy => "回复完成",
             Pose::Proud => "大功告成",
             Pose::Oops => "遇到问题",
+            Pose::BusyLeft | Pose::BusyRight => "忙碌中",
+            Pose::SwampedLeft | Pose::SwampedRight => "全速冲刺中",
+            Pose::Compact => "整理上下文中",
+            Pose::Drawing => "绘图创作中",
+            Pose::Pat => "摸摸头",
+            Pose::Dizzy => "被戳晕啦",
+            Pose::Surprised => "吓了一跳",
+            Pose::Annoyed => "有点烦躁",
+            Pose::Puffed => "气鼓鼓",
+            Pose::Redhot => "气红温啦",
+            Pose::Sulk => "闹别扭中",
+            Pose::Coaxed => "勉强听你哄",
+            Pose::Forgiven => "原谅你啦",
+            Pose::Idle2 | Pose::Idle3 | Pose::IdleBlink => "待机中",
+            Pose::Float => "失重漂浮中",
+            Pose::Stretch => "伸懒腰",
+            Pose::Yawn => "打哈欠",
+            Pose::Hum => "哼小曲",
+            Pose::Drink => "喝茶休息",
+            Pose::Tired => "有点困了",
+            Pose::Sleeping => "呼呼大睡",
+            Pose::EdgeLeft | Pose::EdgeRight => "贴边休息中",
+            Pose::EdgeLeftPeek | Pose::EdgeRightPeek => "偷偷看你",
+            Pose::GreetDawn => "清晨问候",
+            Pose::GreetMorning => "早安",
+            Pose::GreetNoon => "午安",
+            Pose::GreetAfternoon => "下午好",
+            Pose::GreetEvening => "晚上好",
+            Pose::GreetNight => "夜深啦",
+            Pose::FestNewYear => "元旦快乐",
+            Pose::FestSpring => "新春快乐",
+            Pose::FestLantern => "元宵快乐",
+            Pose::FestDragonBoat => "端午安康",
+            Pose::FestMidAutumn => "中秋快乐",
+            Pose::FestNational => "国庆快乐",
+            Pose::FestHalloween => "万圣节快乐",
+            Pose::FestChristmas => "圣诞快乐",
+            Pose::Bye => "拜拜",
+            Pose::RollCall => "到！",
+            Pose::Update => "有新版本",
         }
     }
 }
@@ -184,7 +558,10 @@ pub enum ActivityKind {
     Reading,
     Writing,
     Searching,
+    Running,
     Delegating,
+    Drawing,
+    Compacting,
 }
 
 impl ActivityKind {
@@ -194,7 +571,10 @@ impl ActivityKind {
             ActivityKind::Reading => Pose::Reading,
             ActivityKind::Writing => Pose::Writing,
             ActivityKind::Searching => Pose::Searching,
+            ActivityKind::Running => Pose::Running,
             ActivityKind::Delegating => Pose::Delegating,
+            ActivityKind::Drawing => Pose::Drawing,
+            ActivityKind::Compacting => Pose::Compact,
         }
     }
 }
@@ -278,6 +658,27 @@ pub fn map_tool_name(name: &str) -> Option<ToolHint> {
         | "run_workflow"
         | "swarm" => Some(ToolHint::Activity(ActivityKind::Delegating)),
 
+        "run_command"
+        | "command_status"
+        | "bash"
+        | "shell"
+        | "exec_command"
+        | "terminal"
+        | "powershell"
+        | "cmd"
+        | "mcp_agy-fast_fast_run_checks"
+        | "run_terminal_command"
+        | "execute_command" => Some(ToolHint::Activity(ActivityKind::Running)),
+
+        "generate_image"
+        | "image_generator"
+        | "image-generator"
+        | "create_image"
+        | "edit_image"
+        | "draw" => Some(ToolHint::Activity(ActivityKind::Drawing)),
+
+        "compact" | "compact_context" => Some(ToolHint::Activity(ActivityKind::Compacting)),
+
         "ask_question" | "ask_user" | "approval" | "request_approval" | "request_confirmation" => {
             Some(ToolHint::Waiting)
         }
@@ -299,6 +700,7 @@ pub enum WorkState {
         reply_key: Option<String>,
         unread: Option<bool>,
     },
+    Update,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

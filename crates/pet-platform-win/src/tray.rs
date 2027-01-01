@@ -25,6 +25,7 @@ pub const IDM_OPEN_CONFIG: usize = 2102;
 pub const IDM_AUTOSTART: usize = 2103;
 pub const IDM_QUIT: usize = 2104;
 pub const IDM_TOGGLE_ALL: usize = 2105;
+pub const IDM_ROLL_CALL: usize = 2106;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayStatus {
@@ -194,9 +195,11 @@ pub fn show_tray_popup_menu(
         }
 
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        let roll_call = to_wide("全体点名");
         let reset = to_wide("重置所有宠物位置");
         let refresh = to_wide("立即刷新状态");
         let cfg = to_wide("打开配置目录");
+        let _ = AppendMenuW(menu, MF_STRING, IDM_ROLL_CALL, PCWSTR(roll_call.as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, IDM_RESET_POS, PCWSTR(reset.as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, IDM_REFRESH, PCWSTR(refresh.as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, IDM_OPEN_CONFIG, PCWSTR(cfg.as_ptr()));

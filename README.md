@@ -2,15 +2,15 @@
 
 **简体中文** | [English](./README.en.md)
 
-基于 **Rust + Win32 原生分层窗口** 的轻量 AI 桌面宠物，复用 [CrossPet](https://github.com/lokicorvus/crosspet) 的 12 种 Q 版动作立绘。可同时联动 [Orca](https://github.com/stablyai/orca) 与原生 AI 编程客户端，实现状态动画切换、自然待机呼吸、简单互动与双击跳转。
+基于 **Rust + Win32 原生分层窗口** 的轻量 AI 桌面宠物，复用 [CrossPet](https://github.com/lokicorvus/crosspet) 的 60 种 Q 版动作立绘（共 229 张 WebP，按需加载 + 8 帧 LRU 缓存上限）。可同时联动 [Orca](https://github.com/stablyai/orca) 与原生 AI 编程客户端，实现状态动画切换、工作态发光旋转加载环、自然待机眨眼/微表情/休眠、贴边偷看、情绪链互动、节日问候与双击跳转。
 
 > 本项目参考了 macOS 原生桌宠仓库 [**Rocky-Coding/orca-desktop-pet**](https://github.com/Rocky-Coding/orca-desktop-pet)，角色立绘来自 [**lokicorvus/crosspet**](https://github.com/lokicorvus/crosspet)。
 
 ## 特性
 
-- **原生分层窗口**：无边框透明置顶，支持多屏拖拽与显示器中线自动镜像；系统托盘图标右上角实时显示全局状态指示点。
-- **简单互动**：悬停上浮并切为 `倾听`（带状态气泡），单击弹跳并弹出角色专属台词互动（连戳 3 次触发小彩蛋），双击跳转当前活动窗口并清除未读绿点。
-- **待机与大小调整**：空闲时原地轻柔呼吸起伏并偶发小动作；支持多屏 Per-Monitor DPI 自动等比缩放，悬停宠物时按 **`Ctrl + 滚轮`** 可实时无损缩放（64–300 逻辑像素）。
+- **原生分层窗口 & 工作态指示环**：无边框透明置顶，支持多屏拖拽与显示器中线自动镜像（贴边姿态不镜像）；工作时右上角显示按活动着色的抗锯齿发光旋转加载环并伴随轻微节拍律动，系统托盘同步显示全局状态点。
+- **丰富互动与情绪链**：悬停上浮并切为 `倾听`（贴边时切为偷看）；单击触发 `摸头` 等随机台词；连戳递进触发 `惊讶 → 转晕 → 烦躁 → 气鼓鼓 → 红温 → 闹别扭`，间隔轻点可 `被哄 → 原谅`；双击跳转当前活动窗口并清除未读绿点；支持启动时段/节日问候、托盘“全体点名”及退出告别。
+- **待机生命感 & 极致轻量**：空闲时轻柔呼吸、自然眨眼与随机微表情，久置后依次进入 `困倦` 与 `睡觉`；每个可见宠物最多缓存 8 帧位图（`Idle` 常驻），隐藏后立刻释放内存；悬停按 **`Ctrl + 滚轮`** 可实时无损缩放（64–300 逻辑像素）。
 - **跨平台解耦**：核心逻辑（`pet-core`）与系统接口（`pet-platform`）同 Windows 实现（`pet-platform-win`）分离。
 - **低开销状态同步**：无全盘扫描，仅通过本地 Hook 推送、`mtime`/`size` 门控的只读 SQLite 及增量尾读获取状态。
 
@@ -32,7 +32,7 @@
 - `crates/pet-core`：模型、状态机、配置、资源加载、Hook 服务（`127.0.0.1:17420`）与适配器
 - `crates/pet-platform-win`：Win32 窗口、托盘、Tooltip、进程发现、前置窗口与开机自启
 - `crates/pet-app`：程序入口与消息循环
-- `assets/`：48 张 CrossPet 立绘、透明托盘图标与原始许可声明
+- `assets/`：229 张 CrossPet 立绘（4 角色 × 55 通用动作 + 9 专属动作）、透明托盘图标与原始许可声明
 - `integrations/`：Antigravity 插件与 Codex / DSH / Claude Code Hook 配置说明
 - `scripts/`：插件安装与打包脚本
 
@@ -69,7 +69,7 @@ Start-Process .\target\release\agent-desktop-pet.exe
 - **源代码**（`crates/`、`integrations/`、`scripts/`）：**MIT License**。
   - 设计参考：[Rocky-Coding/orca-desktop-pet](https://github.com/Rocky-Coding/orca-desktop-pet)（Orca 联动规范、交互方式与只读 SQLite 会话状态查询思路）。
 - **角色立绘与托盘图标**（`assets/characters/`、`assets/tray-icon.webp`）：**[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)**（**仅限非商业使用，相同方式共享，不适用 MIT**）。
-  - 素材来源：[lokicorvus/crosspet](https://github.com/lokicorvus/crosspet)（未重绘，仅将 Claude 的 `happy-2.webp` / `reading-2.webp` 统一重命名为 `happy.webp` / `reading.webp`）。
+  - 素材来源：[lokicorvus/crosspet](https://github.com/lokicorvus/crosspet)（未重绘，仅将 Claude 的 `happy-2.webp` / `reading-2.webp` / `pat-2.webp` / `sleeping-2.webp` 统一重命名为 `happy.webp` / `reading.webp` / `pat.webp` / `sleeping.webp`）。
   - 原设署名：GPT 阿巴龙（ZipZipPipe）、DeepSeek 大肥鱼（原型「溟月」上善无形，女仆设定 ZipZipPipe）、Gemini 极其猫与 Claude 大小姐（社区二创）。分享或改编请保留 [`assets/LICENSE.md`](./assets/LICENSE.md) 与 [`assets/ARTWORK.md`](./assets/ARTWORK.md)。
 
 `GPT`、`ChatGPT`、`Codex`、`Gemini`、`Antigravity`、`DeepSeek`、`Claude`、`Orca` 等名称均为各自权利人的商标。本项目为非官方开源工具。

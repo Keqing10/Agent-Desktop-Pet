@@ -137,7 +137,11 @@ fn handle_connection(stream: &mut TcpStream, tx: &Sender<StatusUpdate>) {
 
     match (method, path) {
         ("GET", "/health") => {
-            respond(stream, 200, r#"{"ok":true,"version":"0.1.0"}"#);
+            respond(
+                stream,
+                200,
+                concat!(r#"{"ok":true,"version":""#, env!("CARGO_PKG_VERSION"), r#""}"#),
+            );
         }
         ("POST", "/event") => {
             let body_end = (body_start + content_length).min(buf.len());
@@ -208,8 +212,18 @@ pub fn payload_to_update(p: HookEventPayload) -> Option<StatusUpdate> {
         "tool_end" => WorkState::Working {
             activity: ActivityKind::Thinking,
         },
+        "running" => WorkState::Working {
+            activity: ActivityKind::Running,
+        },
+        "drawing" => WorkState::Working {
+            activity: ActivityKind::Drawing,
+        },
+        "compact" | "compacting" | "pre_compact" => WorkState::Working {
+            activity: ActivityKind::Compacting,
+        },
         "waiting" | "ask" => WorkState::Waiting,
         "error" | "failed" => WorkState::Failed,
+        "update" => WorkState::Update,
         "done" | "stop" => WorkState::Done {
             reply_key: Some(format!("{}:{}", source.display_name(), now_ms() / 1000)),
             unread: None,

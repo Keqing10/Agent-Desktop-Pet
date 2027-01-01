@@ -1,4 +1,6 @@
-use crate::model::{AgentSource, JumpTarget, Pose, RoleId, StatusUpdate, WorkState};
+use crate::model::{
+    ActivityKind, AgentSource, JumpTarget, Pose, RoleId, StatusUpdate, WorkState,
+};
 use std::collections::HashMap;
 
 /// Hook-pushed `Working` states expire after 90s without heartbeat/update
@@ -13,6 +15,8 @@ pub struct Presentation {
     pub status_text: String,
     pub detail: String,
     pub unread: bool,
+    pub is_working: bool,
+    pub work_elapsed_ms: Option<u64>,
     pub active_source: Option<AgentSource>,
     pub jump_target: Option<JumpTarget>,
 }
@@ -114,6 +118,10 @@ impl RoleStateTracker {
                     }
                 }
             }
+            WorkState::Update => {
+                entry.work_started_at = None;
+                entry.locally_unread = true;
+            }
             WorkState::Failed | WorkState::Waiting => {
                 entry.work_started_at = None;
             }
@@ -158,7 +166,8 @@ impl RoleStateTracker {
                 WorkState::Waiting => 4,
                 WorkState::Working { .. } => 3,
                 WorkState::Done { .. } if entry.locally_unread => 2,
-                WorkState::Done { .. } => 1,
+                WorkState::Update if entry.locally_unread => 2,
+                WorkState::Done { .. } | WorkState::Update => 1,
                 WorkState::Idle => 0,
             }
         };
@@ -177,6 +186,8 @@ impl RoleStateTracker {
                 status_text: Pose::Idle.label_zh().to_string(),
                 detail: "尚未检测到活动会话".to_string(),
                 unread: false,
+                is_working: false,
+                work_elapsed_ms: None,
                 active_source: None,
                 jump_target: Some(JumpTarget::NativeApp(self.role.primary_native_app())),
             };
@@ -196,15 +207,51 @@ impl RoleStateTracker {
                 status_text: Pose::Idle.label_zh().to_string(),
                 detail: entry.update.detail.clone(),
                 unread: unread_any,
+                is_working: false,
+                work_elapsed_ms: None,
                 active_source: Some(source),
                 jump_target: jump,
             };
         }
 
+        let work_elapsed_ms = match &entry.update.state {
+            WorkState::Working { .. } => entry.work_started_at.map(|s| now_ms.saturating_sub(s)),
+            _ => None,
+        };
+        let is_working = matches!(entry.update.state, WorkState::Working { .. });
+
         let pose = match &entry.update.state {
             WorkState::Failed => Pose::Oops,
             WorkState::Waiting => Pose::Asking,
-            WorkState::Working { activity } => activity.pose(),
+            WorkState::Working { activity } => {
+                if *activity == ActivityKind::Thinking {
+                    let elapsed = work_elapsed_ms.unwrap_or(0);
+                    if elapsed >= 75_000 {
+                        if (elapsed / 4_000) % 2 == 0 {
+                            Pose::SwampedLeft
+                        } else {
+                            Pose::SwampedRight
+                        }
+                    } else if elapsed >= 25_000 {
+                        if (elapsed / 5_000) % 2 == 0 {
+                            Pose::BusyLeft
+                        } else {
+                            Pose::BusyRight
+                        }
+                    } else if elapsed >= 10_000 && self.role == RoleId::DeepSeek {
+                        Pose::DeepThink
+                    } else if elapsed >= 10_000
+                        && self.role == RoleId::Claude
+                        && (elapsed / 10_000) % 2 == 1
+                    {
+                        Pose::ThinkingAlt
+                    } else {
+                        Pose::Thinking
+                    }
+                } else {
+                    activity.pose()
+                }
+            }
             WorkState::Done { .. } if entry.locally_unread => {
                 if entry.long_task {
                     Pose::Proud
@@ -212,7 +259,8 @@ impl RoleStateTracker {
                     Pose::Happy
                 }
             }
-            WorkState::Done { .. } | WorkState::Idle => Pose::Idle,
+            WorkState::Update if entry.locally_unread => Pose::Update,
+            WorkState::Done { .. } | WorkState::Update | WorkState::Idle => Pose::Idle,
         };
 
         let status_text = format!("{} ({})", pose.label_zh(), source.display_name());
@@ -221,6 +269,8 @@ impl RoleStateTracker {
             status_text,
             detail: entry.update.detail.clone(),
             unread: unread_any,
+            is_working,
+            work_elapsed_ms,
             active_source: Some(source),
             jump_target: jump,
         }
@@ -301,6 +351,32 @@ mod tests {
             1_000,
         ));
         assert_eq!(tracker.present(50_000).pose, Pose::Reading);
+        assert!(tracker.present(50_000).is_working);
         assert_eq!(tracker.present(92_000).pose, Pose::Idle);
+        assert!(!tracker.present(92_000).is_working);
+    }
+
+    #[test]
+    fn thinking_escalates_to_busy_and_swamped_and_deepseek_deepthink() {
+        let mut tracker = RoleStateTracker::new(RoleId::DeepSeek);
+        tracker.apply_update(StatusUpdate {
+            role: RoleId::DeepSeek,
+            source: AgentSource::Dsh,
+            state: WorkState::Working {
+                activity: ActivityKind::Thinking,
+            },
+            detail: "think".into(),
+            jump: None,
+            timestamp_ms: 1_000,
+        });
+        assert_eq!(tracker.present(2_000).pose, Pose::Thinking);
+        assert_eq!(tracker.present(12_000).pose, Pose::DeepThink);
+        let p_busy = tracker.present(28_000);
+        assert!(matches!(p_busy.pose, Pose::BusyLeft | Pose::BusyRight));
+        let p_swamped = tracker.present(78_000);
+        assert!(matches!(
+            p_swamped.pose,
+            Pose::SwampedLeft | Pose::SwampedRight
+        ));
     }
 }

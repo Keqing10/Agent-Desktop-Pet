@@ -71,8 +71,8 @@ try {
     }
 
     $webpCount = (Get-ChildItem (Join-Path $stage 'assets\characters') -Recurse -Filter '*.webp').Count
-    if ($webpCount -ne 48) {
-        throw "Expected 48 character WebP sprites in staged assets, found $webpCount"
+    if ($webpCount -ne 229) {
+        throw "Expected 229 character WebP sprites in staged assets, found $webpCount"
     }
 
     $zipName = "agent-desktop-pet-$Version-windows-x64.zip"

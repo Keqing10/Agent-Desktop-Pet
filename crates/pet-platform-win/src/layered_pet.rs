@@ -1,13 +1,15 @@
-use pet_core::{should_mirror, Pose, RgbaImageData, RoleId};
+use pet_core::{should_mirror, LocalCalendarDate, Pose, RgbaImageData, RoleId};
+use std::f32::consts::{PI, TAU};
 use std::os::windows::ffi::OsStrExt;
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, SIZE, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, SIZE, SYSTEMTIME, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetMonitorInfoW,
     MonitorFromWindow, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
     DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DestroyMenu, DestroyWindow, GetCursorPos,
@@ -49,6 +51,42 @@ pub const IDM_PET_JUMP_NATIVE: usize = 3003;
 pub const IDM_PET_MARK_READ: usize = 3004;
 pub const IDM_PET_REFRESH: usize = 3005;
 pub const IDM_PET_HIDE: usize = 3006;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkingIndicator {
+    pub color: (u8, u8, u8),
+    pub phase: u8, // 0..24
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EdgeSide {
+    Left,
+    Right,
+}
+
+pub fn local_calendar_date() -> LocalCalendarDate {
+    let st: SYSTEMTIME = unsafe { GetLocalTime() };
+    LocalCalendarDate {
+        year: st.wYear,
+        month: st.wMonth as u8,
+        day: st.wDay as u8,
+        hour: st.wHour as u8,
+    }
+}
+
+pub fn docked_edge(hwnd: HWND, pos_x: i32, width: i32) -> Option<EdgeSide> {
+    let (mon_left, _, mon_w, _) = monitor_work_area(hwnd);
+    if mon_w <= 0 {
+        return None;
+    }
+    if pos_x <= mon_left + 8 {
+        Some(EdgeSide::Left)
+    } else if pos_x + width >= mon_left + mon_w - 8 {
+        Some(EdgeSide::Right)
+    } else {
+        None
+    }
+}
 
 /// Persistent per-pet GDI layered surface to eliminate per-frame DC/DIBSection allocations.
 pub struct LayeredSurface {
@@ -155,6 +193,7 @@ impl LayeredSurface {
         y_offset_phys: i32,
         mirror: bool,
         unread: bool,
+        working_indicator: Option<WorkingIndicator>,
         pos: (i32, i32),
     ) {
         let w = phys_size as i32;
@@ -259,17 +298,13 @@ impl LayeredSurface {
                 }
             }
 
-            if unread {
-                let scale = dpi as f32 / 96.0;
-                draw_unread_badge(
-                    dst,
-                    w,
-                    h,
-                    w - scale_px(18, dpi),
-                    (base_y + scale_px(14, dpi)).max(scale_px(10, dpi)),
-                    7.5 * scale,
-                    2.0 * scale,
-                );
+            let scale = dpi as f32 / 96.0;
+            let badge_cx = w - scale_px(18, dpi);
+            let badge_cy = (base_y + scale_px(14, dpi)).max(scale_px(11, dpi));
+            if let Some(ind) = working_indicator {
+                draw_working_spinner(dst, w, h, badge_cx, badge_cy, scale, ind);
+            } else if unread {
+                draw_unread_badge(dst, w, h, badge_cx, badge_cy, 7.5 * scale, 2.0 * scale);
             }
 
             let dst_pt = POINT { x: pos.0, y: pos.1 };
@@ -415,6 +450,116 @@ pub fn window_rect(hwnd: HWND) -> (i32, i32, i32, i32) {
     }
 }
 
+fn blend_premul_pixel(buf: &mut [u8], idx: usize, sr: f32, sg: f32, sb: f32, sa: f32) {
+    if sa <= 0.001 {
+        return;
+    }
+    let db = buf[idx] as f32;
+    let dg = buf[idx + 1] as f32;
+    let dr = buf[idx + 2] as f32;
+    let da = buf[idx + 3] as f32 / 255.0;
+
+    let inv = 1.0 - sa;
+    let out_a = (sa + da * inv).clamp(0.0, 1.0);
+    let out_r = (sr * sa + dr * inv).clamp(0.0, 255.0);
+    let out_g = (sg * sa + dg * inv).clamp(0.0, 255.0);
+    let out_b = (sb * sa + db * inv).clamp(0.0, 255.0);
+    buf[idx] = out_b as u8;
+    buf[idx + 1] = out_g as u8;
+    buf[idx + 2] = out_r as u8;
+    buf[idx + 3] = (out_a * 255.0) as u8;
+}
+
+/// Anti-aliased glowing rotating arc spinner drawn in the top-right badge region.
+/// Only touches the local bounding box (~24×24 px at 96 DPI) for minimal CPU cost.
+pub(crate) fn draw_working_spinner(
+    buf: &mut [u8],
+    w: i32,
+    h: i32,
+    cx: i32,
+    cy: i32,
+    scale: f32,
+    ind: WorkingIndicator,
+) {
+    let r_bg = 9.5 * scale;
+    let r_mid = 6.2 * scale;
+    let half_w = 1.25 * scale;
+    let cap_r = 1.55 * scale;
+    let rim_w = 0.8 * scale;
+    let sweep = 230.0 * PI / 180.0;
+    let head_angle = ((ind.phase % 24) as f32 / 24.0) * TAU;
+    let head_x = cx as f32 + r_mid * head_angle.cos();
+    let head_y = cy as f32 + r_mid * head_angle.sin();
+
+    let cr = ind.color.0 as f32;
+    let cg = ind.color.1 as f32;
+    let cb = ind.color.2 as f32;
+
+    let pad = (r_bg + 2.0).ceil() as i32;
+    let min_x = (cx - pad).max(0);
+    let max_x = (cx + pad).min(w - 1);
+    let min_y = (cy - pad).max(0);
+    let max_y = (cy + pad).min(h - 1);
+
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
+            let dx = x as f32 - cx as f32;
+            let dy = y as f32 - cy as f32;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist > r_bg + 1.0 {
+                continue;
+            }
+            let idx = ((y * w + x) * 4) as usize;
+
+            // Layer 1: dark translucent circular backdrop + subtle white outer rim
+            let bg_cov = (r_bg + 0.5 - dist).clamp(0.0, 1.0);
+            if bg_cov > 0.0 {
+                blend_premul_pixel(buf, idx, 15.0, 23.0, 42.0, bg_cov * 0.82);
+            }
+            let rim_dist = (dist - (r_bg - rim_w * 0.5)).abs();
+            let rim_cov = (rim_w * 0.5 + 0.5 - rim_dist).clamp(0.0, 1.0);
+            if rim_cov > 0.0 {
+                blend_premul_pixel(buf, idx, 255.0, 255.0, 255.0, rim_cov * 0.24);
+            }
+
+            // Layer 2: dim track ring
+            let ring_dist = (dist - r_mid).abs();
+            let ring_cov = (half_w + 0.55 - ring_dist).clamp(0.0, 1.0);
+            if ring_cov > 0.0 {
+                blend_premul_pixel(buf, idx, 255.0, 255.0, 255.0, ring_cov * 0.18);
+
+                // Layer 3: rotating glowing arc with smooth tail fade
+                let mut angle = dy.atan2(dx);
+                if angle < 0.0 {
+                    angle += TAU;
+                }
+                let delta = (head_angle - angle).rem_euclid(TAU);
+                if delta <= sweep {
+                    let t = 1.0 - delta / sweep;
+                    let alpha = ring_cov * (0.15 + 0.85 * t.powf(1.4));
+                    let boost = t.powf(3.0) * 0.45;
+                    let sr = cr + (255.0 - cr) * boost;
+                    let sg = cg + (255.0 - cg) * boost;
+                    let sb = cb + (255.0 - cb) * boost;
+                    blend_premul_pixel(buf, idx, sr, sg, sb, alpha);
+                }
+            }
+
+            // Layer 4: bright rounded head cap
+            let hdx = x as f32 - head_x;
+            let hdy = y as f32 - head_y;
+            let hdist = (hdx * hdx + hdy * hdy).sqrt();
+            let cap_cov = (cap_r + 0.5 - hdist).clamp(0.0, 1.0);
+            if cap_cov > 0.0 {
+                let sr = cr + (255.0 - cr) * 0.5;
+                let sg = cg + (255.0 - cg) * 0.5;
+                let sb = cb + (255.0 - cb) * 0.5;
+                blend_premul_pixel(buf, idx, sr, sg, sb, cap_cov);
+            }
+        }
+    }
+}
+
 fn draw_unread_badge(
     buf: &mut [u8],
     w: i32,
@@ -551,4 +696,49 @@ fn to_wide(s: &str) -> Vec<u16> {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn working_spinner_draws_distinct_phases_and_preserves_corners() {
+        let w = 64i32;
+        let h = 64i32;
+        let mut buf_a = vec![0u8; (w * h * 4) as usize];
+        let mut buf_b = vec![0u8; (w * h * 4) as usize];
+        draw_working_spinner(
+            &mut buf_a,
+            w,
+            h,
+            46,
+            16,
+            1.0,
+            WorkingIndicator {
+                color: (0x38, 0xBD, 0xF8),
+                phase: 0,
+            },
+        );
+        draw_working_spinner(
+            &mut buf_b,
+            w,
+            h,
+            46,
+            16,
+            1.0,
+            WorkingIndicator {
+                color: (0x38, 0xBD, 0xF8),
+                phase: 12,
+            },
+        );
+
+        // Top-left transparent corner must stay untouched.
+        assert_eq!(&buf_a[0..4], &[0, 0, 0, 0]);
+        // Center of backdrop must have opaque-ish dark tint.
+        let center_idx = ((16 * w + 46) * 4) as usize;
+        assert!(buf_a[center_idx + 3] > 180);
+        // Rotating phase 0 vs phase 12 must produce different pixels.
+        assert_ne!(buf_a, buf_b);
+    }
 }

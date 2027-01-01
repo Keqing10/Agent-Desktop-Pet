@@ -175,6 +175,9 @@ pub fn parse_codex_event_line(line: &str) -> Option<WorkState> {
             unread: None,
         }),
         ("event_msg", Some("turn_aborted" | "error")) => Some(WorkState::Failed),
+        ("event_msg", Some("context_compacted" | "compact")) => Some(WorkState::Working {
+            activity: ActivityKind::Compacting,
+        }),
         ("response_item", Some("reasoning")) => Some(WorkState::Working {
             activity: ActivityKind::Thinking,
         }),

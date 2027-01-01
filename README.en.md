@@ -2,15 +2,15 @@
 
 [简体中文](./README.md) | **English**
 
-A lightweight native AI desktop pet built with **Rust + Win32 Layered Windows**. It renders 12 chibi poses from [CrossPet](https://github.com/lokicorvus/crosspet), reacts to [Orca](https://github.com/stablyai/orca) and native AI coding clients in real time, breathes gently when idle, and jumps straight to the active window on double-click.
+A lightweight native AI desktop pet built with **Rust + Win32 Layered Windows**. It renders 60 chibi poses from [CrossPet](https://github.com/lokicorvus/crosspet) (229 WebP sprites loaded lazily with an 8-frame LRU cache per pet), reacts to [Orca](https://github.com/stablyai/orca) and native AI coding clients in real time, shows a live working spinner indicator, breathes/blinks/sleeps when idle, peeks from screen edges, plays mood-chain interactions and holiday/time-of-day greetings, and jumps straight to the active window on double-click.
 
 > Inspired by [**Rocky-Coding/orca-desktop-pet**](https://github.com/Rocky-Coding/orca-desktop-pet) (macOS). Character artwork from [**lokicorvus/crosspet**](https://github.com/lokicorvus/crosspet).
 
 ## Features
 
-- **Native layered windows**: Borderless, transparent, always-on-top, multi-monitor drag with automatic midpoint mirroring, and a live top-right status indicator dot on the tray icon.
-- **Simple interactions**: Hover lifts into `listening` with a status tooltip, single-click bounces with character-specific dialogue lines (3x combo easter egg), and double-click jumps to the active window and clears the unread badge.
-- **Idle animation & live resizing**: Gentle in-place breathing bob and occasional micro-emotes; automatic per-monitor DPI scaling, and hold **`Ctrl + Mouse Wheel`** while hovering to resize live (64–300 logical px).
+- **Native layered windows & working spinner**: Borderless, transparent, always-on-top, multi-monitor drag with automatic midpoint mirroring (edge-docked poses stay unmirrored). Working states display an anti-aliased, activity color-coded glowing spinner ring in the top-right corner with a subtle cadence bob, mirrored by the live tray status dot.
+- **Rich interactions & mood chain**: Hover lifts into `listening` (or peeks when edge-docked). Single-click triggers headpat (`pat`) and character dialogue; rapid pokes escalate `surprised → dizzy → annoyed → puffed → redhot → sulk`, and gentle spaced clicks recover via `coaxed → forgiven`. Double-click jumps to the active window and clears the unread badge. Also supports startup time-of-day / festival greetings, tray **Roll Call** (simultaneous bubbles for all visible pets), and farewell `bye` on exit.
+- **Lively idle & ultra-light footprint**: Gentle breathing, natural blinking, varied micro-emotes, and `tired` / `sleeping` progression after extended inactivity. Capped at 8 decoded frames in RAM per visible pet (`idle` pinned, freed when hidden), with parallel `CatmullRom` startup decoding and live **`Ctrl + Mouse Wheel`** resizing (64–300 logical px).
 - **Decoupled architecture**: Shared core (`pet-core`) and OS abstraction (`pet-platform`) are separated from Windows code (`pet-platform-win`).
 - **Low-overhead sync**: No disk crawling — combines loopback hook push, `mtime`/`size`-gated read-only SQLite, and incremental JSONL tailing.
 
@@ -32,7 +32,7 @@ When multiple sources run concurrently: `Failed > Waiting > Working > Unread Don
 - `crates/pet-core`: Domain model, state machine, config, asset loader, loopback hook server (`127.0.0.1:17420`), and adapters
 - `crates/pet-platform-win`: Win32 windows, tray, tooltip, process discovery, window focus, and autostart
 - `crates/pet-app`: Entry point and message loop
-- `assets/`: 48 CrossPet sprites, transparent tray icon, and upstream license notices
+- `assets/`: 229 CrossPet sprites (4 roles × 55 common + 9 role-specific optional poses), transparent tray icon, and upstream license notices
 - `integrations/`: Antigravity plugin and Codex / DSH / Claude Code hook snippets
 - `scripts/`: Plugin installer and release packager
 
@@ -69,7 +69,7 @@ This repository uses a **dual-license scope** (see [`LICENSE`](./LICENSE)):
 - **Source Code** (`crates/`, `integrations/`, `scripts/`): **MIT License**.
   - Reference project: [Rocky-Coding/orca-desktop-pet](https://github.com/Rocky-Coding/orca-desktop-pet) (Orca integration conventions, interaction design, and read-only SQLite session-activity query approach).
 - **Character Artwork & Tray Icon** (`assets/characters/`, `assets/tray-icon.webp`): **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)** (**non-commercial use only, ShareAlike, NOT covered by MIT**).
-  - Source: [lokicorvus/crosspet](https://github.com/lokicorvus/crosspet) (unmodified; Claude's `happy-2.webp` / `reading-2.webp` renamed uniformly to `happy.webp` / `reading.webp`).
+  - Source: [lokicorvus/crosspet](https://github.com/lokicorvus/crosspet) (unmodified; Claude's `happy-2.webp` / `reading-2.webp` / `pat-2.webp` / `sleeping-2.webp` renamed uniformly to `happy.webp` / `reading.webp` / `pat.webp` / `sleeping.webp`).
   - Credits: GPT 阿巴龙 (ZipZipPipe), DeepSeek 大肥鱼 ("溟月" by 上善无形, maid design by ZipZipPipe), Gemini 极其猫 & Claude 大小姐 (community fan designs). Retain [`assets/LICENSE.md`](./assets/LICENSE.md) and [`assets/ARTWORK.md`](./assets/ARTWORK.md) when sharing or adapting.
 
 `GPT`, `ChatGPT`, `Codex`, `Gemini`, `Antigravity`, `DeepSeek`, `Claude`, and `Orca` are trademarks of their respective owners. This is an unofficial community project.

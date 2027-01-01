@@ -4,23 +4,23 @@ use pet_core::adapters::codex::CodexAdapter;
 use pet_core::adapters::dsh::DshAdapter;
 use pet_core::adapters::orca::{open_orca_chat, OrcaAdapter};
 use pet_core::{
-    now_ms, start_hook_server, AgentSource, AppConfig, ClickBounce, ClickInteraction, HoverLift,
-    IdleBehavior, JumpTarget, Pose, RgbaImageData, RoleId, RoleStateTracker, SpritePack,
-    StatusUpdate,
+    bye_line, now_ms, roll_call_line, start_hook_server, startup_greeting, working_y_offset,
+    AgentSource, AppConfig, ClickBounce, ClickInteraction, HoverLift, IdleBehavior, JumpTarget,
+    Pose, RgbaImageData, RoleId, RoleStateTracker, SpritePack, StatusUpdate,
 };
 use pet_platform::{AppKind, PlatformServices};
 use pet_platform_win::layered_pet::{
-    create_pet_hwnd, destroy_pet_hwnd, monitor_work_area, move_pet_window,
-    register_pet_window_class, resize_pet_window, scale_px, scale_u32, set_pet_visible,
-    should_mirror_window, show_pet_context_menu, window_dpi, LayeredSurface, IDM_PET_HIDE,
-    IDM_PET_JUMP_ACTIVE, IDM_PET_JUMP_NATIVE, IDM_PET_JUMP_ORCA, IDM_PET_MARK_READ,
-    IDM_PET_REFRESH, TOP_HEADROOM_PX,
+    create_pet_hwnd, destroy_pet_hwnd, docked_edge, local_calendar_date, monitor_work_area,
+    move_pet_window, register_pet_window_class, resize_pet_window, scale_px, scale_u32,
+    set_pet_visible, should_mirror_window, show_pet_context_menu, window_dpi, EdgeSide,
+    LayeredSurface, WorkingIndicator, IDM_PET_HIDE, IDM_PET_JUMP_ACTIVE, IDM_PET_JUMP_NATIVE,
+    IDM_PET_JUMP_ORCA, IDM_PET_MARK_READ, IDM_PET_REFRESH, TOP_HEADROOM_PX,
 };
 use pet_platform_win::paths::resolve_assets_dir;
 use pet_platform_win::tooltip::TooltipWindow;
 use pet_platform_win::tray::{
     show_tray_popup_menu, TrayIcon, TrayStatus, IDM_AUTOSTART, IDM_OPEN_CONFIG, IDM_QUIT,
-    IDM_REFRESH, IDM_RESET_POS, IDM_ROLE_BASE, IDM_TOGGLE_ALL, WM_TRAY_ICON,
+    IDM_REFRESH, IDM_RESET_POS, IDM_ROLE_BASE, IDM_ROLL_CALL, IDM_TOGGLE_ALL, WM_TRAY_ICON,
 };
 use pet_platform_win::window_focus::foreground_app_kind;
 use pet_platform_win::WinPlatformServices;
@@ -61,10 +61,12 @@ const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
 const MK_CONTROL_FLAG: usize = 0x0008;
 const TIMER_ANIM: usize = 1;
 const TIMER_RESIZE_COMMIT: usize = 2;
+const TIMER_QUIT_BYE: usize = 3;
 const TIMER_FAST_MS: u32 = 16;
 const TIMER_BREATHE_MS: u32 = 40;
 const TIMER_SLOW_MS: u32 = 500;
 const RESIZE_DEBOUNCE_MS: u32 = 240;
+const QUIT_BYE_DURATION_MS: u32 = 550;
 const CONTROLLER_CLASS: PCWSTR = w!("AgentDesktopPetController");
 
 struct ReactionState {
@@ -73,11 +75,14 @@ struct ReactionState {
     until_ms: u64,
 }
 
+type RenderSig = (Pose, u32, u32, i32, bool, bool, Option<WorkingIndicator>);
+
 struct PetRuntime {
     hwnd: HWND,
     dpi: u32,
     pos: (i32, i32),
     surface: LayeredSurface,
+    tooltip: Option<TooltipWindow>,
     visible: bool,
     pack: SpritePack,
     tracker: RoleStateTracker,
@@ -92,10 +97,27 @@ struct PetRuntime {
     drag_start_cursor: POINT,
     drag_start_win: (i32, i32),
     reaction: Option<ReactionState>,
-    last_render_sig: Option<(Pose, u32, u32, i32, bool, bool)>,
+    last_render_sig: Option<RenderSig>,
     active_jump: Option<JumpTarget>,
     unread_since_ms: Option<u64>,
     fg_dwell_since_ms: Option<u64>,
+    origin_ms: u64,
+}
+
+impl PetRuntime {
+    fn show_bubble(&mut self, text: &str, logical_size: u32) {
+        if let Some(tt) = &mut self.tooltip {
+            let phys_w = scale_u32(logical_size, self.dpi) as i32;
+            let hr = scale_px(TOP_HEADROOM_PX, self.dpi);
+            tt.show(text, self.pos.0 + phys_w / 2, self.pos.1 + hr, self.dpi);
+        }
+    }
+
+    fn hide_bubble(&mut self) {
+        if let Some(tt) = &mut self.tooltip {
+            tt.hide();
+        }
+    }
 }
 
 type ResizeBatch = (u64, HashMap<RoleId, (u32, SpritePack)>);
@@ -107,8 +129,6 @@ struct AppState {
     assets_dir: PathBuf,
     controller_hwnd: HWND,
     tray: Option<TrayIcon>,
-    tooltip: Option<TooltipWindow>,
-    bubble_owner: Option<RoleId>,
     pets: HashMap<RoleId, PetRuntime>,
     rx: Receiver<StatusUpdate>,
     resize_tx: mpsc::Sender<ResizeBatch>,
@@ -118,6 +138,7 @@ struct AppState {
     timer_ms: u32,
     started_at_ms: u64,
     last_fg_check_ms: u64,
+    quitting_at_ms: Option<u64>,
 }
 
 thread_local! {
@@ -160,8 +181,15 @@ fn run_smoke_test() -> i32 {
     let mut total_sprites = 0usize;
     let mut sprite_errors = Vec::new();
     for role in RoleId::ALL {
-        match SpritePack::load_builtin(&assets_dir, role, config.pet_size) {
-            Ok(pack) => total_sprites += pack.total_frames(),
+        match SpritePack::verify_assets_on_disk(&assets_dir, role) {
+            Ok(count) => {
+                total_sprites += count;
+                // Decode only Idle per role to verify WebP decoding while keeping RSS low.
+                let mut pack = SpritePack::new_lazy(assets_dir.clone(), role, config.pet_size);
+                if pack.frame_or_load(Pose::Idle).is_none() {
+                    sprite_errors.push(format!("failed to decode idle sprite for {}", role.key()));
+                }
+            }
             Err(e) => sprite_errors.push(e),
         }
     }
@@ -326,6 +354,10 @@ fn run_app() -> Result<(), String> {
     let mut pets = HashMap::new();
     let start_ms = now_ms();
     let slots = role_slot_map(&config);
+    // Time-of-day or festival startup greeting.
+    let (greet_pose, greet_msg) = startup_greeting(local_calendar_date());
+    let mut first_greet_bubble: Option<(RoleId, String)> = None;
+    let mut visible_targets: Vec<(RoleId, u32)> = Vec::new();
     for (default_idx, &role) in RoleId::ALL.iter().enumerate() {
         let rc = config.role_config(role);
         let slot = slots.get(&role).copied().unwrap_or(default_idx as i32);
@@ -350,14 +382,23 @@ fn run_app() -> Result<(), String> {
         resize_pet_window(hwnd, x, y, phys_size, headroom);
 
         let effective_visible = !config.all_hidden && rc.visible;
-        let mut pack = SpritePack::new_lazy(assets_dir.clone(), role, phys_size);
-        if effective_visible {
-            let _ = pack.frame_or_load(Pose::Idle);
-        }
+        let pack = SpritePack::new_lazy(assets_dir.clone(), role, phys_size);
+        let reaction = if effective_visible {
+            visible_targets.push((role, phys_size));
+            if first_greet_bubble.is_none() {
+                first_greet_bubble = Some((role, greet_msg.to_string()));
+            }
+            Some(ReactionState {
+                pose: greet_pose,
+                message: Some(greet_msg.to_string()),
+                until_ms: start_ms + 3_800,
+            })
+        } else {
+            None
+        };
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, default_idx as isize);
         }
-        set_pet_visible(hwnd, effective_visible);
 
         pets.insert(
             role,
@@ -366,12 +407,13 @@ fn run_app() -> Result<(), String> {
                 dpi,
                 pos: (x, y),
                 surface: LayeredSurface::default(),
+                tooltip: TooltipWindow::create().ok(),
                 visible: effective_visible,
                 pack,
                 tracker: RoleStateTracker::new(role),
                 bounce: ClickBounce::default(),
                 hover: HoverLift::default(),
-                idle: IdleBehavior::new(default_idx as u64 + 1, start_ms),
+                idle: IdleBehavior::new(role, default_idx as u64 + 1, start_ms),
                 interaction: ClickInteraction::new(default_idx as u64 + 1, start_ms),
                 hovered: false,
                 tracking_leave: false,
@@ -379,16 +421,41 @@ fn run_app() -> Result<(), String> {
                 drag_moved: false,
                 drag_start_cursor: POINT::default(),
                 drag_start_win: (x, y),
-                reaction: None,
+                reaction,
                 last_render_sig: None,
                 active_jump: Some(JumpTarget::NativeApp(role.primary_native_app())),
                 unread_since_ms: None,
                 fg_dwell_since_ms: None,
+                origin_ms: start_ms,
             },
         );
     }
 
-    let tray_custom = RgbaImageData::load_centered_icon(&assets_dir.join("tray-icon.webp"), 32).ok();
+    // Decode only the visible startup frames (greet_pose) and tray icon in parallel.
+    let tray_custom = thread::scope(|s| {
+        let tray_path = assets_dir.join("tray-icon.webp");
+        let tray_handle = s.spawn(move || RgbaImageData::load_centered_icon(&tray_path, 32).ok());
+        let pack_handles: Vec<_> = visible_targets
+            .into_iter()
+            .map(|(role, phys_size)| {
+                let dir = assets_dir.clone();
+                s.spawn(move || {
+                    let mut pack = SpritePack::new_lazy(dir, role, phys_size);
+                    let _ = pack.frame_or_load(greet_pose);
+                    (role, pack)
+                })
+            })
+            .collect();
+
+        for h in pack_handles {
+            if let Ok((role, pack)) = h.join() {
+                if let Some(pet) = pets.get_mut(&role) {
+                    pet.pack = pack;
+                }
+            }
+        }
+        tray_handle.join().ok().flatten()
+    });
     let tray_fallback = if tray_custom.is_none()
         && pets
             .get(&RoleId::Gpt)
@@ -405,7 +472,6 @@ fn run_app() -> Result<(), String> {
         .or_else(|| pets.get(&RoleId::Gpt).and_then(|p| p.pack.frame(Pose::Idle)))
         .or(tray_fallback.as_ref());
     let tray = TrayIcon::create(controller_hwnd, "Agent Desktop Pet", tray_sprite).ok();
-    let tooltip = TooltipWindow::create().ok();
 
     APP.with(|cell| {
         *cell.borrow_mut() = Some(AppState {
@@ -415,8 +481,6 @@ fn run_app() -> Result<(), String> {
             assets_dir,
             controller_hwnd,
             tray,
-            tooltip,
-            bubble_owner: None,
             pets,
             rx,
             resize_tx,
@@ -426,13 +490,25 @@ fn run_app() -> Result<(), String> {
             timer_ms: 0,
             started_at_ms: start_ms,
             last_fg_check_ms: 0,
+            quitting_at_ms: None,
         });
     });
 
     APP.with(|cell| {
         if let Ok(mut guard) = cell.try_borrow_mut() {
             if let Some(state) = guard.as_mut() {
+                let logical_size = state.config.pet_size;
                 render_all(state, true);
+                for pet in state.pets.values() {
+                    if pet.visible {
+                        set_pet_visible(pet.hwnd, true);
+                    }
+                }
+                if let Some((role, msg)) = first_greet_bubble {
+                    if let Some(pet) = state.pets.get_mut(&role) {
+                        pet.show_bubble(&msg, logical_size);
+                    }
+                }
                 sync_timer(state);
             }
         }
@@ -510,13 +586,8 @@ fn compute_tray_status(pets: &HashMap<RoleId, PetRuntime>, now: u64) -> TrayStat
         let (rank, status) = match pres.pose {
             Pose::Oops => (4, TrayStatus::Failed),
             Pose::Asking => (3, TrayStatus::Waiting),
-            Pose::Thinking
-            | Pose::Reading
-            | Pose::Writing
-            | Pose::Searching
-            | Pose::Delegating
-            | Pose::Running => (2, TrayStatus::Working),
-            Pose::Happy | Pose::Proud => (1, TrayStatus::UnreadDone),
+            p if p.is_working() => (2, TrayStatus::Working),
+            Pose::Happy | Pose::Proud | Pose::Update => (1, TrayStatus::UnreadDone),
             _ if pres.unread => (1, TrayStatus::UnreadDone),
             _ => (0, TrayStatus::Idle),
         };
@@ -538,31 +609,27 @@ fn sync_tray_status(state: &mut AppState, now: u64) {
 fn render_all(state: &mut AppState, force: bool) {
     let now = now_ms();
     let logical_size = state.config.pet_size;
-    let mut expired_bubble_for: Option<RoleId> = None;
-    for (&role, pet) in state.pets.iter_mut() {
+    let quitting = state.quitting_at_ms.is_some();
+    for pet in state.pets.values_mut() {
         if !pet.visible {
             continue;
         }
-        let expired = render_one(pet, now, logical_size, force);
-        if expired && state.bubble_owner == Some(role) {
-            expired_bubble_for = Some(role);
-        }
-    }
-    if let Some(role) = expired_bubble_for {
-        state.bubble_owner = None;
-        if let Some(pet) = state.pets.get(&role) {
-            if !pet.hovered {
-                if let Some(tt) = &mut state.tooltip {
-                    tt.hide();
-                }
-            }
+        let expired = render_one(pet, now, logical_size, quitting, force);
+        if expired && !pet.hovered {
+            pet.hide_bubble();
         }
     }
     sync_tray_status(state, now);
 }
 
 /// Returns `true` if a reaction with a dialogue bubble just expired.
-fn render_one(pet: &mut PetRuntime, now: u64, logical_size: u32, force: bool) -> bool {
+fn render_one(
+    pet: &mut PetRuntime,
+    now: u64,
+    logical_size: u32,
+    quitting: bool,
+    force: bool,
+) -> bool {
     let mut bubble_expired = false;
     if let Some(ref rx) = pet.reaction {
         if now >= rx.until_ms {
@@ -574,37 +641,84 @@ fn render_one(pet: &mut PetRuntime, now: u64, logical_size: u32, force: bool) ->
     let pres = pet.tracker.present(now);
     pet.active_jump = pres.jump_target;
 
-    let calm_idle = pres.pose == Pose::Idle
-        && !pres.unread
-        && !pet.hovered
-        && !pet.dragging
-        && pet.reaction.is_none();
+    let phys_size = scale_u32(logical_size, pet.dpi);
+    let headroom = scale_px(TOP_HEADROOM_PX, pet.dpi);
+    let edge = docked_edge(pet.hwnd, pet.pos.0, phys_size as i32);
+    let sulking = pet.interaction.is_sulking(now);
 
-    let (pose, logical_y_off) = if calm_idle {
+    let calm_idle = !quitting
+        && !pet.dragging
+        && pet.reaction.is_none()
+        && !pres.is_working
+        && pres.pose == Pose::Idle
+        && !pres.unread
+        && !sulking
+        && edge.is_none()
+        && !pet.hovered;
+
+    let (pose, logical_y_off) = if quitting {
+        pet.idle.interrupt(now);
+        (Pose::Bye, pet.hover.y_offset(now) + pet.bounce.y_offset(now))
+    } else if pet.dragging {
+        pet.idle.interrupt(now);
+        (Pose::Running, pet.hover.y_offset(now) + pet.bounce.y_offset(now))
+    } else if calm_idle {
         let idle_frame = pet.idle.tick(now);
         let pose = idle_frame.pose_override.unwrap_or(Pose::Idle);
         let y_off = idle_frame.y_offset + pet.hover.y_offset(now) + pet.bounce.y_offset(now);
         (pose, y_off)
     } else {
         pet.idle.interrupt(now);
-        let pose = if pet.dragging {
-            Pose::Running
-        } else if let Some(ref rx) = pet.reaction {
+        let pose = if let Some(ref rx) = pet.reaction {
             rx.pose
-        } else if pet.hovered && pres.pose == Pose::Idle {
+        } else if pres.is_working || pres.pose != Pose::Idle || pres.unread {
+            pres.pose
+        } else if sulking {
+            Pose::Sulk
+        } else if let Some(side) = edge {
+            match (side, pet.hovered) {
+                (EdgeSide::Left, true) => Pose::EdgeLeftPeek,
+                (EdgeSide::Left, false) => Pose::EdgeLeft,
+                (EdgeSide::Right, true) => Pose::EdgeRightPeek,
+                (EdgeSide::Right, false) => Pose::EdgeRight,
+            }
+        } else if pet.hovered {
             Pose::Listening
         } else {
-            pres.pose
+            Pose::Idle
         };
-        let y_off = pet.hover.y_offset(now) + pet.bounce.y_offset(now);
+        let work_bob = if pres.is_working {
+            working_y_offset(pres.pose, now, pet.origin_ms)
+        } else {
+            0
+        };
+        let y_off = work_bob + pet.hover.y_offset(now) + pet.bounce.y_offset(now);
         (pose, y_off)
     };
 
-    let phys_size = scale_u32(logical_size, pet.dpi);
-    let headroom = scale_px(TOP_HEADROOM_PX, pet.dpi);
+    let working_indicator = if pres.is_working && !pet.dragging && !quitting {
+        let color = pres.pose.spinner_color().unwrap_or((0x38, 0xBD, 0xF8));
+        let phase = ((now / 50) % 24) as u8;
+        Some(WorkingIndicator { color, phase })
+    } else {
+        None
+    };
+
     let y_off_phys = scale_px(logical_y_off, pet.dpi);
-    let mirror = should_mirror_window(pet.hwnd, pet.pos.0, phys_size as i32);
-    let sig = (pose, phys_size, pet.dpi, y_off_phys, mirror, pres.unread);
+    let mirror = if pose.is_edge_pose() {
+        false
+    } else {
+        should_mirror_window(pet.hwnd, pet.pos.0, phys_size as i32)
+    };
+    let sig = (
+        pose,
+        phys_size,
+        pet.dpi,
+        y_off_phys,
+        mirror,
+        pres.unread,
+        working_indicator,
+    );
     if force || pet.last_render_sig != Some(sig) {
         if let Some(frame) = pet.pack.frame_or_load(pose) {
             pet.surface.render(
@@ -616,6 +730,7 @@ fn render_one(pet: &mut PetRuntime, now: u64, logical_size: u32, force: bool) ->
                 y_off_phys,
                 mirror,
                 pres.unread,
+                working_indicator,
                 pet.pos,
             );
         }
@@ -758,7 +873,7 @@ fn apply_pet_size_fast(state: &mut AppState, raw_logical_size: u32) {
     schedule_resize_commit(state);
 }
 
-/// Stage 2: save config once and reload crisp Lanczos3 sprites per pet's own monitor DPI.
+/// Stage 2: save config once and reload crisp CatmullRom sprites per pet's own monitor DPI.
 fn commit_resize_reload(state: &mut AppState) {
     unsafe {
         let _ = KillTimer(state.controller_hwnd, TIMER_RESIZE_COMMIT);
@@ -818,11 +933,8 @@ fn commit_resize_reload(state: &mut AppState) {
 }
 
 fn hide_bubble_if_owner(state: &mut AppState, role: RoleId) {
-    if state.bubble_owner == Some(role) {
-        state.bubble_owner = None;
-        if let Some(tt) = &mut state.tooltip {
-            tt.hide();
-        }
+    if let Some(pet) = state.pets.get_mut(&role) {
+        pet.hide_bubble();
     }
 }
 
@@ -909,7 +1021,7 @@ fn handle_tray_command(state: &mut AppState, cmd: usize) {
                 pet.visible = effective_vis;
                 set_pet_visible(pet.hwnd, effective_vis);
                 if effective_vis {
-                    render_one(pet, now, logical_size, true);
+                    render_one(pet, now, logical_size, false, true);
                 } else {
                     pet.idle.interrupt(now);
                     pet.pack.clear();
@@ -930,11 +1042,8 @@ fn handle_tray_command(state: &mut AppState, cmd: usize) {
             let now = now_ms();
             let logical_size = state.config.pet_size;
             if state.config.all_hidden {
-                state.bubble_owner = None;
-                if let Some(tt) = &mut state.tooltip {
-                    tt.hide();
-                }
                 for pet in state.pets.values_mut() {
+                    pet.hide_bubble();
                     pet.visible = false;
                     set_pet_visible(pet.hwnd, false);
                     pet.idle.interrupt(now);
@@ -948,13 +1057,43 @@ fn handle_tray_command(state: &mut AppState, cmd: usize) {
                         if let Some(pet) = state.pets.get_mut(&role) {
                             pet.visible = true;
                             set_pet_visible(pet.hwnd, true);
-                            render_one(pet, now, logical_size, true);
+                            render_one(pet, now, logical_size, false, true);
                         }
                     }
                 }
             }
             save_config(state);
             sync_tray_status(state, now);
+            sync_timer(state);
+        }
+        IDM_ROLL_CALL => {
+            let now = now_ms();
+            let logical_size = state.config.pet_size;
+            for &role in &RoleId::ALL {
+                if let Some(pet) = state.pets.get_mut(&role) {
+                    if !pet.visible {
+                        continue;
+                    }
+                    let line = roll_call_line(role);
+                    pet.bounce.trigger(now);
+                    pet.idle.interrupt(now);
+                    pet.reaction = Some(ReactionState {
+                        pose: Pose::RollCall,
+                        message: Some(line.to_string()),
+                        until_ms: now + 3_200,
+                    });
+                    pet.last_render_sig = None;
+                }
+            }
+            // Render updated RollCall sprites first, then raise every visible pet's bubble above them.
+            render_all(state, true);
+            for &role in &RoleId::ALL {
+                if let Some(pet) = state.pets.get_mut(&role) {
+                    if pet.visible {
+                        pet.show_bubble(roll_call_line(role), logical_size);
+                    }
+                }
+            }
             sync_timer(state);
         }
         IDM_RESET_POS => {
@@ -1002,9 +1141,49 @@ fn handle_tray_command(state: &mut AppState, cmd: usize) {
             let next = !state.services.is_autostart_enabled();
             let _ = state.services.set_autostart(next);
         }
-        IDM_QUIT => unsafe {
-            PostQuitMessage(0);
-        },
+        IDM_QUIT => {
+            let any_visible = state.pets.values().any(|p| p.visible);
+            if !any_visible || state.quitting_at_ms.is_some() {
+                unsafe {
+                    PostQuitMessage(0);
+                }
+                return;
+            }
+            let now = now_ms();
+            let logical_size = state.config.pet_size;
+            state.quitting_at_ms = Some(now);
+            for &role in &RoleId::ALL {
+                if let Some(pet) = state.pets.get_mut(&role) {
+                    if !pet.visible {
+                        continue;
+                    }
+                    let line = bye_line(role);
+                    pet.idle.interrupt(now);
+                    pet.reaction = Some(ReactionState {
+                        pose: Pose::Bye,
+                        message: Some(line.to_string()),
+                        until_ms: now + QUIT_BYE_DURATION_MS as u64 + 500,
+                    });
+                    pet.last_render_sig = None;
+                }
+            }
+            render_all(state, true);
+            for &role in &RoleId::ALL {
+                if let Some(pet) = state.pets.get_mut(&role) {
+                    if pet.visible {
+                        pet.show_bubble(bye_line(role), logical_size);
+                    }
+                }
+            }
+            unsafe {
+                let _ = SetTimer(
+                    state.controller_hwnd,
+                    TIMER_QUIT_BYE,
+                    QUIT_BYE_DURATION_MS,
+                    None,
+                );
+            }
+        }
         _ => {}
     }
 }
@@ -1019,7 +1198,7 @@ fn handle_pet_command(state: &mut AppState, role: RoleId, cmd: usize) {
             let now = now_ms();
             if let Some(pet) = state.pets.get_mut(&role) {
                 pet.tracker.acknowledge_unread();
-                render_one(pet, now, logical_size, true);
+                render_one(pet, now, logical_size, false, true);
             }
             sync_tray_status(state, now);
         }
@@ -1105,10 +1284,9 @@ unsafe extern "system" fn controller_wnd_proc(
                             }
                         }
 
+                        let mut pending_bubbles: Vec<(RoleId, &'static str)> = Vec::new();
                         if now.saturating_sub(state.started_at_ms) >= 4_000 {
                             let any_hovered = state.pets.values().any(|p| p.hovered);
-                            let logical_size = state.config.pet_size;
-                            let mut notify_bubble: Option<(RoleId, String, i32, i32, u32)> = None;
 
                             for (&role, pet) in state.pets.iter_mut() {
                                 if !pet.visible || pet.dragging {
@@ -1124,11 +1302,15 @@ unsafe extern "system" fn controller_wnd_proc(
                                     after.pose == Pose::Asking && prev_pose != Pose::Asking;
                                 let newly_failed =
                                     after.pose == Pose::Oops && prev_pose != Pose::Oops;
+                                let newly_update =
+                                    after.pose == Pose::Update && prev_pose != Pose::Update;
 
                                 let event_note = if newly_failed {
                                     Some((Pose::Oops, "好像出错啦...", 3000u64))
                                 } else if newly_waiting {
                                     Some((Pose::Asking, "等你确认一下哦~", 3000u64))
+                                } else if newly_update {
+                                    Some((Pose::Update, "有新版本啦！", 3000u64))
                                 } else if newly_done {
                                     let msg = if after.pose == Pose::Proud {
                                         "大功告成啦！"
@@ -1147,29 +1329,20 @@ unsafe extern "system" fn controller_wnd_proc(
                                         message: Some(msg.to_string()),
                                         until_ms: now + dur,
                                     });
-                                    if !any_hovered && notify_bubble.is_none() {
-                                        let phys_w = scale_u32(logical_size, pet.dpi) as i32;
-                                        let hr = scale_px(TOP_HEADROOM_PX, pet.dpi);
-                                        notify_bubble = Some((
-                                            role,
-                                            msg.to_string(),
-                                            pet.pos.0 + phys_w / 2,
-                                            pet.pos.1 + hr,
-                                            pet.dpi,
-                                        ));
+                                    if !any_hovered {
+                                        pending_bubbles.push((role, msg));
                                     }
-                                }
-                            }
-
-                            if let Some((role, msg, cx, ty, dpi)) = notify_bubble {
-                                if let Some(tt) = &mut state.tooltip {
-                                    tt.show(&msg, cx, ty, dpi);
-                                    state.bubble_owner = Some(role);
                                 }
                             }
                         }
 
+                        let logical_size = state.config.pet_size;
                         render_all(state, false);
+                        for (role, msg) in pending_bubbles {
+                            if let Some(pet) = state.pets.get_mut(&role) {
+                                pet.show_bubble(msg, logical_size);
+                            }
+                        }
                         sync_timer(state);
                     }
                 }
@@ -1221,6 +1394,11 @@ unsafe extern "system" fn controller_wnd_proc(
                     }
                 }
             });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_QUIT_BYE => {
+            let _ = KillTimer(hwnd, TIMER_QUIT_BYE);
+            PostQuitMessage(0);
             LRESULT(0)
         }
         WM_TRAY_ICON => {
@@ -1314,7 +1492,7 @@ unsafe extern "system" fn pet_wnd_proc(
                                 pet.pos = (nx, ny);
                                 resize_pet_window(pet.hwnd, nx, ny, new_phys as u32, new_hr);
                                 pet.last_render_sig = None;
-                                render_one(pet, now_ms(), logical_size, true);
+                                render_one(pet, now_ms(), logical_size, false, true);
                                 changed = true;
                             }
                         }
@@ -1332,9 +1510,8 @@ unsafe extern "system" fn pet_wnd_proc(
                 APP.with(|cell| {
                     if let Ok(mut guard) = cell.try_borrow_mut() {
                         if let Some(state) = guard.as_mut() {
-                            state.bubble_owner = None;
-                            if let Some(tt) = &mut state.tooltip {
-                                tt.hide();
+                            for pet in state.pets.values_mut() {
+                                pet.hide_bubble();
                             }
                             let cur = state.config.pet_size as i32;
                             let next = if delta > 0 { cur + 10 } else { cur - 10 };
@@ -1352,13 +1529,7 @@ unsafe extern "system" fn pet_wnd_proc(
                     if let Some(state) = guard.as_mut() {
                         let now = now_ms();
                         let logical_size = state.config.pet_size;
-                        let mut tip_info: Option<(String, i32, i32, u32)> = None;
                         let mut dpi_changed = false;
-                        let active_bubble = state
-                            .pets
-                            .get(&role)
-                            .and_then(|p| p.reaction.as_ref())
-                            .and_then(|rx| rx.message.clone());
                         if let Some(pet) = state.pets.get_mut(&role) {
                             if pet.dragging {
                                 let mut pt = POINT::default();
@@ -1404,7 +1575,7 @@ unsafe extern "system" fn pet_wnd_proc(
                                         dpi_changed = true;
                                     }
 
-                                    render_one(pet, now, logical_size, dpi_changed);
+                                    render_one(pet, now, logical_size, false, dpi_changed);
                                 }
                             } else {
                                 if !pet.hovered {
@@ -1422,25 +1593,20 @@ unsafe extern "system" fn pet_wnd_proc(
                                     let _ = TrackMouseEvent(&mut tme);
                                     pet.tracking_leave = true;
                                 }
-                                let tip = if let Some(msg) = active_bubble {
+                                let tip = if let Some(msg) =
+                                    pet.reaction.as_ref().and_then(|rx| rx.message.clone())
+                                {
                                     msg
                                 } else {
                                     let pres = pet.tracker.present(now);
                                     format!("{} · {}", role.display_name(), pres.status_text)
                                 };
-                                let phys_w = scale_u32(logical_size, pet.dpi) as i32;
-                                let hr = scale_px(TOP_HEADROOM_PX, pet.dpi);
-                                tip_info = Some((tip, pet.pos.0 + phys_w / 2, pet.pos.1 + hr, pet.dpi));
-                                render_one(pet, now, logical_size, false);
+                                render_one(pet, now, logical_size, false, false);
+                                pet.show_bubble(&tip, logical_size);
                             }
                         }
                         if dpi_changed {
                             schedule_resize_commit(state);
-                        }
-                        if let (Some(tt), Some((txt, cx, ty, dpi))) = (&mut state.tooltip, tip_info)
-                        {
-                            tt.show(&txt, cx, ty, dpi);
-                            state.bubble_owner = Some(role);
                         }
                         sync_timer(state);
                     }
@@ -1464,7 +1630,7 @@ unsafe extern "system" fn pet_wnd_proc(
                                 .as_ref()
                                 .map(|rx| rx.message.is_some() && now < rx.until_ms)
                                 .unwrap_or(false);
-                            render_one(pet, now, logical_size, false);
+                            render_one(pet, now, logical_size, false, false);
                         }
                         if !keep_bubble {
                             hide_bubble_if_owner(state, role);
@@ -1503,12 +1669,12 @@ unsafe extern "system" fn pet_wnd_proc(
                         let now = now_ms();
                         let logical_size = state.config.pet_size;
                         let mut moved_to: Option<(i32, i32)> = None;
-                        let mut bubble: Option<(String, i32, i32, u32)> = None;
                         if let Some(pet) = state.pets.get_mut(&role) {
                             if pet.dragging {
                                 let was_drag = pet.drag_moved;
                                 pet.dragging = false;
                                 pet.drag_moved = false;
+                                let mut poke_msg: Option<&'static str> = None;
                                 if was_drag {
                                     moved_to = Some(pet.pos);
                                 } else {
@@ -1519,22 +1685,12 @@ unsafe extern "system" fn pet_wnd_proc(
                                         message: Some(msg.to_string()),
                                         until_ms: now + dur,
                                     });
-                                    let phys_w = scale_u32(logical_size, pet.dpi) as i32;
-                                    let hr = scale_px(TOP_HEADROOM_PX, pet.dpi);
-                                    bubble = Some((
-                                        msg.to_string(),
-                                        pet.pos.0 + phys_w / 2,
-                                        pet.pos.1 + hr,
-                                        pet.dpi,
-                                    ));
+                                    poke_msg = Some(msg);
                                 }
-                                render_one(pet, now, logical_size, true);
-                            }
-                        }
-                        if let Some((msg, cx, ty, dpi)) = bubble {
-                            if let Some(tt) = &mut state.tooltip {
-                                tt.show(&msg, cx, ty, dpi);
-                                state.bubble_owner = Some(role);
+                                render_one(pet, now, logical_size, false, true);
+                                if let Some(msg) = poke_msg {
+                                    pet.show_bubble(msg, logical_size);
+                                }
                             }
                         }
                         if let Some((x, y)) = moved_to {

@@ -1,9 +1,18 @@
 # Character Artwork Credits & License
 
-All 48 character sprite images in `assets/characters/` (4 roles × 12 poses) are
-taken unmodified from the open-source community project
-[CrossPet](https://github.com/lokicorvus/crosspet) (note: Claude's `happy-2.webp`
-and `reading-2.webp` are renamed uniformly to `happy.webp` and `reading.webp`).
+All 229 character sprite images in `assets/characters/` (4 roles × 55 common poses
+plus 9 role-specific optional poses) are taken unmodified from the open-source
+community project [CrossPet](https://github.com/lokicorvus/crosspet) (note:
+Claude's `happy-2.webp`, `reading-2.webp`, `pat-2.webp`, and `sleeping-2.webp`
+are renamed uniformly to `happy.webp`, `reading.webp`, `pat.webp`, and
+`sleeping.webp`).
+
+Optional role-specific poses included:
+- `drawing.webp`: `gpt`, `gemini`, `deepseek`
+- `idle-blink.webp`: `gpt`, `deepseek`, `claude`
+- `deepthink.webp`: `deepseek`
+- `thinking-2.webp`: `claude`
+- `float.webp`: `gemini`
 
 | Role       | Character       | Character Design Credit                                      |
 | ---------- | --------------- | ------------------------------------------------------------ |

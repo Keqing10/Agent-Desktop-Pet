@@ -26,9 +26,20 @@ function mapPayload(input) {
     case 'PreInvocation':
       return { ...base, event: 'thinking' };
     case 'PreToolUse': {
-      const tool = input.toolCall && typeof input.toolCall.name === 'string'
+      let tool = input.toolCall && typeof input.toolCall.name === 'string'
         ? input.toolCall.name
         : undefined;
+      if (tool) {
+        const lower = tool.trim().toLowerCase();
+        if ((lower === 'call_mcp_tool' || lower === 'mcp_tool' || lower === 'mcp')
+            && input.toolCall && input.toolCall.args && typeof input.toolCall.args === 'object') {
+          const args = input.toolCall.args;
+          const inner = args.ToolName || args.toolName || args.name;
+          if (typeof inner === 'string' && inner.trim()) {
+            tool = inner.trim();
+          }
+        }
+      }
       return { ...base, event: 'tool_start', tool };
     }
     case 'PostToolUse':
@@ -39,6 +50,12 @@ function mapPayload(input) {
     case 'Stop':
       if (input.terminationReason === 'ERROR') {
         return { ...base, event: 'error', detail: 'Antigravity 执行出错' };
+      }
+      if (input.terminationReason === 'USER_CANCELED') {
+        return { ...base, event: 'idle' };
+      }
+      if (input.terminationReason === 'TERMINAL_STEP_TYPE' || input.fullyIdle === false) {
+        return null;
       }
       return { ...base, event: 'done' };
     default:

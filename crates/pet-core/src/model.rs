@@ -444,17 +444,14 @@ impl Pose {
 
     pub fn spinner_color(self) -> Option<(u8, u8, u8)> {
         match self {
-            Pose::Thinking
-            | Pose::ThinkingAlt
-            | Pose::DeepThink
-            | Pose::BusyLeft
-            | Pose::BusyRight => Some((0x38, 0xBD, 0xF8)), // sky blue
-            Pose::Reading => Some((0xF5, 0x9E, 0x0B)),        // amber gold
-            Pose::Writing => Some((0xA8, 0x55, 0xF7)),        // violet
-            Pose::Searching => Some((0x06, 0xB6, 0xD4)),      // cyan
-            Pose::Delegating => Some((0x81, 0x8C, 0xF8)),     // indigo
-            Pose::Running => Some((0x10, 0xB9, 0x81)),        // emerald
-            Pose::Drawing => Some((0xF4, 0x72, 0xB6)),        // pink
+            Pose::Thinking | Pose::ThinkingAlt | Pose::DeepThink => Some((0x38, 0xBD, 0xF8)), // sky blue
+            Pose::BusyLeft | Pose::BusyRight => Some((0xFA, 0xCC, 0x15)),                     // golden yellow
+            Pose::Reading => Some((0xF5, 0x9E, 0x0B)),                                        // amber gold
+            Pose::Writing => Some((0xA8, 0x55, 0xF7)),                                        // violet
+            Pose::Searching => Some((0x06, 0xB6, 0xD4)),                                      // cyan
+            Pose::Delegating => Some((0x81, 0x8C, 0xF8)),                                     // indigo
+            Pose::Running => Some((0x10, 0xB9, 0x81)),                                        // emerald
+            Pose::Drawing => Some((0xF4, 0x72, 0xB6)),                                        // pink
             Pose::Compact | Pose::SwampedLeft | Pose::SwampedRight => Some((0xFB, 0x92, 0x3C)), // warm orange
             _ => None,
         }
@@ -605,7 +602,9 @@ pub fn map_tool_name(name: &str) -> Option<ToolHint> {
         | "read_resource"
         | "list_resources"
         | "mcp_agy-fast_fast_read_slices"
-        | "mcp_agy-fast_fast_quick_outline" => Some(ToolHint::Activity(ActivityKind::Reading)),
+        | "mcp_agy-fast_fast_quick_outline"
+        | "fast_read_slices"
+        | "fast_quick_outline" => Some(ToolHint::Activity(ActivityKind::Reading)),
 
         "write"
         | "write_file"
@@ -620,7 +619,8 @@ pub fn map_tool_name(name: &str) -> Option<ToolHint> {
         | "replace_file_content"
         | "multi_replace_file_content"
         | "multi_edit"
-        | "mcp_agy-fast_fast_apply_edits" => Some(ToolHint::Activity(ActivityKind::Writing)),
+        | "mcp_agy-fast_fast_apply_edits"
+        | "fast_apply_edits" => Some(ToolHint::Activity(ActivityKind::Writing)),
 
         "search"
         | "web_search"
@@ -639,7 +639,8 @@ pub fn map_tool_name(name: &str) -> Option<ToolHint> {
         | "search_in_files"
         | "search_engine"
         | "search_marketplace"
-        | "mcp_agy-fast_fast_batch_search" => Some(ToolHint::Activity(ActivityKind::Searching)),
+        | "mcp_agy-fast_fast_batch_search"
+        | "fast_batch_search" => Some(ToolHint::Activity(ActivityKind::Searching)),
 
         "spawn_agent"
         | "spawnagent"
@@ -667,6 +668,7 @@ pub fn map_tool_name(name: &str) -> Option<ToolHint> {
         | "powershell"
         | "cmd"
         | "mcp_agy-fast_fast_run_checks"
+        | "fast_run_checks"
         | "run_terminal_command"
         | "execute_command" => Some(ToolHint::Activity(ActivityKind::Running)),
 
@@ -683,7 +685,86 @@ pub fn map_tool_name(name: &str) -> Option<ToolHint> {
             Some(ToolHint::Waiting)
         }
 
-        _ => None,
+        _ => {
+            if lower.contains("apply_edits")
+                || lower.contains("edit_file")
+                || lower.contains("write_file")
+                || lower.contains("replace_file")
+            {
+                Some(ToolHint::Activity(ActivityKind::Writing))
+            } else if lower.contains("batch_search")
+                || lower.contains("grep")
+                || lower.contains("search")
+                || lower.contains("find_by_name")
+            {
+                Some(ToolHint::Activity(ActivityKind::Searching))
+            } else if lower.contains("read_slices")
+                || lower.contains("quick_outline")
+                || lower.contains("read_file")
+                || lower.contains("view_file")
+                || lower.contains("list_dir")
+            {
+                Some(ToolHint::Activity(ActivityKind::Reading))
+            } else if lower.contains("run_checks")
+                || lower.contains("run_command")
+                || lower.contains("exec_command")
+                || lower.contains("terminal")
+                || lower.contains("shell")
+                || lower.contains("bash")
+            {
+                Some(ToolHint::Activity(ActivityKind::Running))
+            } else if lower.contains("subagent")
+                || lower.contains("workflow")
+                || lower.contains("swarm")
+                || lower.contains("delegate")
+            {
+                Some(ToolHint::Activity(ActivityKind::Delegating))
+            } else if lower.contains("generate_image")
+                || lower.contains("image_gen")
+                || lower.contains("image-gen")
+                || lower.contains("create_image")
+                || lower.contains("edit_image")
+            {
+                Some(ToolHint::Activity(ActivityKind::Drawing))
+            } else if lower.contains("compact") {
+                Some(ToolHint::Activity(ActivityKind::Compacting))
+            } else {
+                None
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_tool_name_handles_mcp_short_and_prefixed_names() {
+        assert_eq!(
+            map_tool_name("fast_apply_edits"),
+            Some(ToolHint::Activity(ActivityKind::Writing))
+        );
+        assert_eq!(
+            map_tool_name("mcp_custom_batch_search_v2"),
+            Some(ToolHint::Activity(ActivityKind::Searching))
+        );
+        assert_eq!(
+            map_tool_name("fast_read_slices"),
+            Some(ToolHint::Activity(ActivityKind::Reading))
+        );
+        assert_eq!(
+            map_tool_name("fast_run_checks"),
+            Some(ToolHint::Activity(ActivityKind::Running))
+        );
+        assert_eq!(
+            Pose::BusyLeft.spinner_color(),
+            Some((0xFA, 0xCC, 0x15))
+        );
+        assert_eq!(
+            Pose::BusyRight.spinner_color(),
+            Some((0xFA, 0xCC, 0x15))
+        );
     }
 }
 

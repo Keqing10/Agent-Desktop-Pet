@@ -24,7 +24,7 @@ A lightweight native AI desktop pet built with **Rust + Win32 Layered Windows**.
 | **Antigravity** | Gemini (`Claude` when model matches) | **Yes (bundled hook plugin)** | `hooks.json` pushes live events (focus jump still works without it) |
 | **Claude Code** | Claude | Optional hook snippet | See `integrations/claude-code-hooks/` |
 
-When multiple sources run concurrently: `Failed > Waiting > Working > Unread Done > Idle`. Hook-pushed `Working` states expire back to `Idle` after 90s without updates.
+When multiple sources run concurrently: `Failed > Waiting > Working > Unread Done > Idle`. Hook-pushed `Working` states expire back to `Idle` after 10 minutes without updates, and every displayed state holds for at least 1.5 seconds so fast tool calls remain visible.
 
 ## Structure
 

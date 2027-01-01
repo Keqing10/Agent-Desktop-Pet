@@ -102,6 +102,7 @@ struct PetRuntime {
     unread_since_ms: Option<u64>,
     fg_dwell_since_ms: Option<u64>,
     origin_ms: u64,
+    last_displayed: (Pose, bool),
 }
 
 impl PetRuntime {
@@ -427,6 +428,7 @@ fn run_app() -> Result<(), String> {
                 unread_since_ms: None,
                 fg_dwell_since_ms: None,
                 origin_ms: start_ms,
+                last_displayed: (Pose::Idle, false),
             },
         );
     }
@@ -610,26 +612,77 @@ fn render_all(state: &mut AppState, force: bool) {
     let now = now_ms();
     let logical_size = state.config.pet_size;
     let quitting = state.quitting_at_ms.is_some();
-    for pet in state.pets.values_mut() {
+    let allow_notify = !quitting && now.saturating_sub(state.started_at_ms) >= 4_000;
+    let any_hovered = state.pets.values().any(|p| p.hovered);
+    let mut pending_bubbles: Vec<(RoleId, &'static str)> = Vec::new();
+
+    for (&role, pet) in state.pets.iter_mut() {
         if !pet.visible {
             continue;
         }
-        let expired = render_one(pet, now, logical_size, quitting, force);
+        let (expired, disp_pose, disp_unread) =
+            render_one(pet, now, logical_size, quitting, force);
         if expired && !pet.hovered {
             pet.hide_bubble();
+        }
+        let (prev_pose, prev_unread) = pet.last_displayed;
+        if allow_notify && !pet.dragging && (prev_pose, prev_unread) != (disp_pose, disp_unread) {
+            let newly_done = (!prev_unread && disp_unread)
+                || (matches!(disp_pose, Pose::Happy | Pose::Proud)
+                    && !matches!(prev_pose, Pose::Happy | Pose::Proud));
+            let newly_waiting = disp_pose == Pose::Asking && prev_pose != Pose::Asking;
+            let newly_failed = disp_pose == Pose::Oops && prev_pose != Pose::Oops;
+            let newly_update = disp_pose == Pose::Update && prev_pose != Pose::Update;
+
+            let event_note = if newly_failed {
+                Some((Pose::Oops, "好像出错啦...", 3000u64))
+            } else if newly_waiting {
+                Some((Pose::Asking, "等你确认一下哦~", 3000u64))
+            } else if newly_update {
+                Some((Pose::Update, "有新版本啦！", 3000u64))
+            } else if newly_done {
+                let msg = if disp_pose == Pose::Proud {
+                    "大功告成啦！"
+                } else {
+                    "任务完成啦！"
+                };
+                Some((disp_pose, msg, 2800u64))
+            } else {
+                None
+            };
+
+            if let Some((pose, msg, dur)) = event_note {
+                pet.bounce.trigger(now);
+                pet.reaction = Some(ReactionState {
+                    pose,
+                    message: Some(msg.to_string()),
+                    until_ms: now + dur,
+                });
+                let _ = render_one(pet, now, logical_size, quitting, true);
+                if !any_hovered {
+                    pending_bubbles.push((role, msg));
+                }
+            }
+        }
+        pet.last_displayed = (disp_pose, disp_unread);
+    }
+
+    for (role, msg) in pending_bubbles {
+        if let Some(pet) = state.pets.get_mut(&role) {
+            pet.show_bubble(msg, logical_size);
         }
     }
     sync_tray_status(state, now);
 }
 
-/// Returns `true` if a reaction with a dialogue bubble just expired.
+/// Returns `(bubble_expired, displayed_pose, displayed_unread)`.
 fn render_one(
     pet: &mut PetRuntime,
     now: u64,
     logical_size: u32,
     quitting: bool,
     force: bool,
-) -> bool {
+) -> (bool, Pose, bool) {
     let mut bubble_expired = false;
     if let Some(ref rx) = pet.reaction {
         if now >= rx.until_ms {
@@ -638,7 +691,7 @@ fn render_one(
         }
     }
 
-    let pres = pet.tracker.present(now);
+    let pres = pet.tracker.sync_display(now);
     pet.active_jump = pres.jump_target;
 
     let phys_size = scale_u32(logical_size, pet.dpi);
@@ -737,7 +790,7 @@ fn render_one(
         pet.last_render_sig = Some(sig);
     }
 
-    bubble_expired
+    (bubble_expired, pres.pose, pres.unread)
 }
 
 fn sync_foreground_auto_read(state: &mut AppState, now: u64) {
@@ -772,11 +825,11 @@ fn sync_foreground_auto_read(state: &mut AppState, now: u64) {
 
         if fg == Some(target_app) {
             let dwell_start = *pet.fg_dwell_since_ms.get_or_insert(now);
-            // If already in the app when completion arrived, let the 2.8s celebration finish first.
+            // If already in the app when completion arrived, let the celebration play briefly first.
             let threshold_ms = if dwell_start <= unread_at + 600 {
-                3_000
+                2_000
             } else {
-                1_500
+                1_200
             };
             if now.saturating_sub(dwell_start) >= threshold_ms {
                 pet.tracker.acknowledge_unread();
@@ -1268,81 +1321,12 @@ unsafe extern "system" fn controller_wnd_proc(
             APP.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(state) = guard.as_mut() {
-                        let now = now_ms();
-                        let prev_states: HashMap<RoleId, (Pose, bool)> = state
-                            .pets
-                            .iter()
-                            .map(|(&r, p)| {
-                                let pres = p.tracker.present(now);
-                                (r, (pres.pose, pres.unread))
-                            })
-                            .collect();
-
                         while let Ok(upd) = state.rx.try_recv() {
                             if let Some(pet) = state.pets.get_mut(&upd.role) {
                                 pet.tracker.apply_update(upd);
                             }
                         }
-
-                        let mut pending_bubbles: Vec<(RoleId, &'static str)> = Vec::new();
-                        if now.saturating_sub(state.started_at_ms) >= 4_000 {
-                            let any_hovered = state.pets.values().any(|p| p.hovered);
-
-                            for (&role, pet) in state.pets.iter_mut() {
-                                if !pet.visible || pet.dragging {
-                                    continue;
-                                }
-                                let (prev_pose, prev_unread) =
-                                    prev_states.get(&role).copied().unwrap_or((Pose::Idle, false));
-                                let after = pet.tracker.present(now);
-                                let newly_done = (!prev_unread && after.unread)
-                                    || (matches!(after.pose, Pose::Happy | Pose::Proud)
-                                        && !matches!(prev_pose, Pose::Happy | Pose::Proud));
-                                let newly_waiting =
-                                    after.pose == Pose::Asking && prev_pose != Pose::Asking;
-                                let newly_failed =
-                                    after.pose == Pose::Oops && prev_pose != Pose::Oops;
-                                let newly_update =
-                                    after.pose == Pose::Update && prev_pose != Pose::Update;
-
-                                let event_note = if newly_failed {
-                                    Some((Pose::Oops, "好像出错啦...", 3000u64))
-                                } else if newly_waiting {
-                                    Some((Pose::Asking, "等你确认一下哦~", 3000u64))
-                                } else if newly_update {
-                                    Some((Pose::Update, "有新版本啦！", 3000u64))
-                                } else if newly_done {
-                                    let msg = if after.pose == Pose::Proud {
-                                        "大功告成啦！"
-                                    } else {
-                                        "任务完成啦！"
-                                    };
-                                    Some((after.pose, msg, 2800u64))
-                                } else {
-                                    None
-                                };
-
-                                if let Some((pose, msg, dur)) = event_note {
-                                    pet.bounce.trigger(now);
-                                    pet.reaction = Some(ReactionState {
-                                        pose,
-                                        message: Some(msg.to_string()),
-                                        until_ms: now + dur,
-                                    });
-                                    if !any_hovered {
-                                        pending_bubbles.push((role, msg));
-                                    }
-                                }
-                            }
-                        }
-
-                        let logical_size = state.config.pet_size;
                         render_all(state, false);
-                        for (role, msg) in pending_bubbles {
-                            if let Some(pet) = state.pets.get_mut(&role) {
-                                pet.show_bubble(msg, logical_size);
-                            }
-                        }
                         sync_timer(state);
                     }
                 }

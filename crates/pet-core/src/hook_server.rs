@@ -260,8 +260,20 @@ fn infer_role(source: AgentSource, model: Option<&str>) -> RoleId {
     match source {
         AgentSource::Antigravity => {
             if let Some(m) = model {
-                if m.to_ascii_lowercase().contains("claude") {
+                let lower = m.to_ascii_lowercase();
+                if lower.contains("claude")
+                    || lower.contains("anthropic")
+                    || lower.contains("sonnet")
+                    || lower.contains("opus")
+                    || lower.contains("haiku")
+                {
                     return RoleId::Claude;
+                }
+                if lower.contains("deepseek") {
+                    return RoleId::DeepSeek;
+                }
+                if lower.contains("gpt") || lower.contains("codex") || lower.contains("openai") {
+                    return RoleId::Gpt;
                 }
             }
             RoleId::Gemini
@@ -316,16 +328,18 @@ mod tests {
 
     #[test]
     fn antigravity_claude_model_routes_to_claude_role() {
-        let upd = payload_to_update(HookEventPayload {
-            source: "antigravity".into(),
-            role: None,
-            event: "thinking".into(),
-            tool: None,
-            detail: None,
-            thread_id: None,
-            model: Some("Claude Sonnet 4.6".into()),
-        })
-        .unwrap();
-        assert_eq!(upd.role, RoleId::Claude);
+        for model in ["Claude Sonnet 4.6", "Sonnet 4.6", "Opus 4.6", "haiku"] {
+            let upd = payload_to_update(HookEventPayload {
+                source: "antigravity".into(),
+                role: None,
+                event: "thinking".into(),
+                tool: None,
+                detail: None,
+                thread_id: None,
+                model: Some(model.into()),
+            })
+            .unwrap();
+            assert_eq!(upd.role, RoleId::Claude, "model={model}");
+        }
     }
 }

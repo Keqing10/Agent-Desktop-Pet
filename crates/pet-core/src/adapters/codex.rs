@@ -73,6 +73,7 @@ impl CodexAdapter {
         if stamp.size < self.last_offset {
             self.last_offset = 0;
         }
+        let initial_thread_read = self.last_offset == 0;
         // On first sight of a large historic file, jump near the tail instead of reading from byte 0.
         if self.last_offset == 0 && stamp.size > 64 * 1024 {
             self.last_offset = stamp.size - 32 * 1024;
@@ -82,9 +83,21 @@ impl CodexAdapter {
         self.last_offset = new_offset;
         self.last_rollout_stamp = stamp;
 
-        let Some(state) = new_state else {
+        let Some(mut state) = new_state else {
             return Vec::new();
         };
+        if initial_thread_read {
+            if let WorkState::Done {
+                reply_key,
+                unread: None,
+            } = state
+            {
+                state = WorkState::Done {
+                    reply_key,
+                    unread: Some(false),
+                };
+            }
+        }
         self.last_state = Some(state.clone());
 
         let jump = self
